@@ -1,0 +1,30 @@
+# Fly.io config for the public demo (read-only, no secrets needed).
+#   fly launch --no-deploy --copy-config --name <your-app-name>
+#   fly deploy
+# The image bakes in the demo research database, so machines can stop when
+# idle and cold-start in a few seconds.
+app = "osmia-demo"
+primary_region = "yyz"
+
+[build]
+
+[env]
+  PORT = "8000"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    path = "/api/health"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

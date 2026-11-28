@@ -6,7 +6,8 @@
      evidence and past verdicts whose data ended before this holdout.
   4. Pre-register every hypothesis (spec frozen, timestamped) before testing.
   5. Replay each on train and holdout. Each is judged against a *matched* random
-     baseline: same timing, filters and exits, random pair (several seeds).
+     baseline: for every trade, a random other pair over the same entry and exit
+     moments (several seeds), so only the pair choice differs.
   6. Apply the fixed verdict rule (stats.verdict); re-test earlier accepted
      hypotheses on the new holdout and retire those that no longer hold.
   7. Write everything to the DB and a journal entry.
@@ -25,7 +26,7 @@ from . import stats
 from .data import load_price_matrix
 from .hypotheses import propose_heuristic, propose_llm, spec_key
 from .journal import write_entry
-from .replay import StrategySpec, basket_return_pct, replay, sanitize_spec
+from .replay import StrategySpec, basket_return_pct, matched_random, replay, sanitize_spec
 
 RANDOM_SEEDS  = (1, 2, 3, 4, 5)
 MIN_TRADES    = 20
@@ -36,11 +37,12 @@ def _now():
     return datetime.now(timezone.utc)
 
 
-def _random_matched(prices, spec: StrategySpec, start=None) -> list[dict]:
-    rnd = StrategySpec(**{**spec.params(), 'selector': 'random', 'name': spec.name + '-random'})
+def _random_matched(prices, spec: StrategySpec, trades: list[dict]) -> list[dict]:
+    """Matched null: per strategy trade, a random other pair over the same
+    entry/exit moments, for each of RANDOM_SEEDS (see replay.matched_random)."""
     out = []
     for seed in RANDOM_SEEDS:
-        out += replay(prices, rnd, seed=seed, start=start)
+        out += matched_random(prices, spec, trades, seed=seed)
     return out
 
 
@@ -154,7 +156,7 @@ def run_research_cycle(n_hypotheses: int = 3, holdout_frac: float = 0.3,
     # 2. training evidence for the proposer
     base_spec = StrategySpec(name='baseline-rule')
     base_train = replay(train, base_spec)
-    rand_train = _random_matched(train, base_spec)
+    rand_train = _random_matched(train, base_spec, base_train)
     context = {
         'train_start': f"{data_start:%Y-%m-%d}", 'train_end': f"{holdout_start:%Y-%m-%d %H:%M}",
         'train': {'default_rule_strategy': {**stats.summarize(base_train), 'spec': base_spec.params()},
@@ -208,8 +210,8 @@ def run_research_cycle(n_hypotheses: int = 3, holdout_frac: float = 0.3,
         picker = e.get('picker') or (_llm_picker() if spec.selector == 'llm' else None)
         tr = replay(train, spec, picker=picker)
         ho = replay(prices, spec, picker=picker, start=holdout_start)
-        tr_s, tr_c = _segment_stats(tr, _random_matched(train, spec))
-        ho_s, ho_c = _segment_stats(ho, _random_matched(prices, spec, start=holdout_start))
+        tr_s, tr_c = _segment_stats(tr, _random_matched(train, spec, tr))
+        ho_s, ho_c = _segment_stats(ho, _random_matched(prices, spec, ho))
         v = stats.verdict(ho_s, ho_c, MIN_TRADES)
         rows.append({**e, 'name': spec.name, 'train': tr_s, 'train_vs_random': tr_c,
                      'holdout': ho_s, 'vs_random': ho_c, 'verdict': v,
@@ -221,7 +223,7 @@ def run_research_cycle(n_hypotheses: int = 3, holdout_frac: float = 0.3,
     for hid, statement, spec_json, author in prior_accepted:
         spec = sanitize_spec(json.loads(spec_json))
         ho = replay(prices, spec, start=holdout_start)
-        s, c = _segment_stats(ho, _random_matched(prices, spec, start=holdout_start))
+        s, c = _segment_stats(ho, _random_matched(prices, spec, ho))
         if stats.verdict(s, c, MIN_TRADES) == 'rejected':
             retired.append((hid, statement, s, c))
 

@@ -44,12 +44,14 @@ Dependencies only point down this list (no cycles):
 | `learning.py` | outcome scoring, report + insight feedback loop, status |
 | `agent.py` | `analyze_pairs` / `analyze_fiat` and open-position LLM review |
 | `scheduler.py` | `--run` loop; `backup.py` DB backups; `cli.py` argparse entry |
+| `web/` | FastAPI dashboard (`--serve`): read-only `/api/*` + `static/` page; reads `snapshot.duckdb` when the scheduler holds the DB lock. `POST /api/replay` must stay bounded (sanitize_spec, rule selector only, one at a time, cached). |
+| `demo.py` | `--demo-build`: load demo prices, run research cycles (baked into the Docker image) |
 | `research/` | `data` (price matrix, CSV import), `replay` (StrategySpec + no-lookahead backtest), `stats` (day-block bootstrap, fixed verdict rule), `hypotheses` (LLM/heuristic proposals), `journal`, `loop` (`--research`) |
 
 ## Research layer rules
 
 - A hypothesis is a `StrategySpec`; anything from the LLM goes through `sanitize_spec` (bounded params) before it is tested.
-- Hypotheses are written to `hypotheses` with status `registered` **before** any replay; the verdict rule (`stats.verdict`) is fixed: accepted only if the holdout 95% CI of (strategy − matched random baseline) is above 0 with ≥ 20 trades over ≥ 3 days.
+- Hypotheses are written to `hypotheses` with status `registered` **before** any replay; the verdict rule (`stats.verdict`) is fixed: accepted only if the holdout 95% CI of (strategy − matched random baseline: `replay.matched_random`, a random other pair over each trade's exact entry/exit times) is above 0 with ≥ 20 trades over ≥ 3 days.
 - The proposer sees training-period numbers only, plus outcomes of past hypotheses whose data ended before the current holdout (`_tested_context`). Never pass holdout results into a proposal prompt.
 - Replay must only use bars ≤ t at step t (`test_replay_has_no_lookahead`). Returns are net of round-trip fees.
 - `OSMIA_LLM_CACHE=readwrite` records LLM answers; `readonly` serves them only (the public demo).
@@ -65,5 +67,6 @@ Dependencies only point down this list (no cycles):
 
 ## Deployment
 
+- **Public demo:** `docker build .` bakes the demo research DB; `fly.toml` deploys it. CI builds the image and probes it.
 - **Container/cloud:** `python -m osmia --run` (set `OSMIA_EXCHANGE` away from `binance` on US/cloud IPs — Binance returns HTTP 451 there).
 - **Home server:** nine systemd oneshot units in `deploy/systemd/` run `python -m osmia --<job>` from `/opt/llm_trader` with `OSMIA_HOME=/opt/llm_trader`; install with `sudo bash deploy/install_systemd.sh`. See `deploy/systemd/README.md`.

@@ -267,6 +267,45 @@ def replay(prices: pd.DataFrame, spec: StrategySpec, seed: int = 0,
     return trades
 
 
+def matched_random(prices: pd.DataFrame, spec: StrategySpec, trades: list[dict],
+                   seed: int = 0) -> list[dict]:
+    """The null baseline: for every strategy trade, a random *other* pair entered
+    at the same moment and closed at the same moment (same quote filter, same
+    costs). Same count, timing and holding period, so the comparison isolates
+    one question: does the strategy's pair choice beat a random choice?
+    (A random pair run through the strategy's own exit rules would mostly exit
+    at once on 'z crossback', churn fees, and make any strategy look good.)"""
+    if not trades:
+        return []
+    panel = get_panel(prices, spec)
+    rng = np.random.default_rng(seed)
+    step_of = {panel.step_time(i): i for i in range(len(panel.steps))}
+    allowed = [j for j, (b, q) in enumerate(panel.pairs)
+               if spec.quotes == 'any' or q in MAJOR_QUOTES]
+    out = []
+    for t in trades:
+        i0, i1 = step_of.get(pd.Timestamp(t['entry_ts'])), step_of.get(pd.Timestamp(t['exit_ts']))
+        if i0 is None or i1 is None:
+            continue
+        valid = [j for j in allowed
+                 if f"{panel.pairs[j][0]}/{panel.pairs[j][1]}" != t['pair']
+                 and not math.isnan(panel.log_ratio[i0, j]) and not math.isnan(panel.log_ratio[i1, j])]
+        if not valid:
+            continue
+        j = int(rng.choice(valid))
+        b, q = panel.pairs[j]
+        gross = (math.exp(panel.log_ratio[i1, j] - panel.log_ratio[i0, j]) - 1) * 100
+        cost = round(round_trip_cost_pct(b, q), 4)
+        z0 = panel.z[i0, j]
+        out.append({'pair': f"{b}/{q}", 'base': b, 'quote': q,
+                    'entry_ts': t['entry_ts'], 'exit_ts': t['exit_ts'],
+                    'entry_z': None if math.isnan(z0) else float(z0), 'exit_z': None,
+                    'gross_pct': round(gross, 4), 'cost_pct': cost,
+                    'ret_pct': round(gross - cost, 4), 'hold_hours': t['hold_hours'],
+                    'reason': 'matched_random'})
+    return out
+
+
 def basket_return_pct(prices: pd.DataFrame, start=None, end=None,
                       assets: list[str] | None = None) -> float | None:
     """Equal-weight buy-and-hold return over [start, end] (no rebalancing, no fees)."""

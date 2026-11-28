@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from osmia.research import stats
-from osmia.research.replay import StrategySpec, replay, sanitize_spec
+from osmia.research.replay import StrategySpec, matched_random, replay, sanitize_spec
 
 
 def ou_prices(n_assets=6, days=6, half_life_h=3.0, sd=0.015, seed=0):
@@ -45,14 +45,25 @@ def test_replay_has_no_lookahead(prices):
     assert key(full) == key(part) and len(key(full)) > 5
 
 
-def test_rule_beats_random_on_mean_reverting_data(prices):
+def test_rule_beats_matched_random_on_mean_reverting_data(prices):
     rule = replay(prices, StrategySpec())
     rnd = []
     for s in (1, 2, 3):
-        rnd += replay(prices, StrategySpec(selector='random'), seed=s)
+        rnd += matched_random(prices, StrategySpec(), rule, seed=s)
     cmp = stats.compare(rule, rnd)
     assert stats.summarize(rule)['mean_pct'] > 0
     assert cmp['diff_pct'] > 0 and cmp['ci_low'] > 0
+
+
+def test_matched_random_mirrors_timing_and_count(prices):
+    """The null baseline must hold a different pair over exactly the same
+    moments as each strategy trade, so only the pair choice differs."""
+    rule = replay(prices, StrategySpec())
+    rnd = matched_random(prices, StrategySpec(), rule, seed=7)
+    assert len(rnd) == len(rule)
+    for a, b in zip(rule, rnd):
+        assert (a['entry_ts'], a['exit_ts'], a['hold_hours']) == (b['entry_ts'], b['exit_ts'], b['hold_hours'])
+        assert a['pair'] != b['pair'] and b['cost_pct'] > 0
 
 
 def test_returns_are_net_of_fees(prices):

@@ -25,6 +25,7 @@ ingest → market_history → candidate scoring → LLM verdict → fantasy trad
 | `osmia/` | The package. `config`, `core`, `store`, `llm`, `notify`, `sources/` (market, news, sentiment), `signals`, `portfolio`, `learning`, `agent`, `scheduler`, `backup`, `cli`. |
 | `tests/` | pytest suite (in-memory DuckDB, no network). |
 | `demo/` | Bundled public price data for the replay demo. |
+| `Dockerfile`, `docker-compose.yml`, `fly.toml` | Demo image, live stack, Fly.io deploy. |
 | `scripts/` | `make_demo_dataset.py`. |
 | `balances.json` | Starting holdings for the paper ledger (sample values — replace with your own). |
 | `deploy/systemd/` | Nine oneshot service + timer units for a home server. |
@@ -47,6 +48,7 @@ python -m osmia --report --write-insights   # LLM report + feedback insights
 python -m osmia --portfolio | --status | --daily-pnl | --backup
 python -m osmia --research              # one autonomous research cycle
 python -m osmia --run                   # every job on its schedule, in one process
+python -m osmia --serve                 # dashboard on :8000 (pip install -e ".[web]")
 python -m pytest -q                     # tests
 ```
 
@@ -72,7 +74,7 @@ Trading constants (`ASSETS`, `BINANCE_DIRECT_PAIRS`, z-score/confidence threshol
 2. Measure the default strategy and baselines on train only.
 3. The LLM reads that training evidence and proposes new, falsifiable hypotheses (e.g. *"pairs quoted in BTC/ETH revert better than alt-vs-alt"*). Each becomes a bounded `StrategySpec`. With no LLM reachable, a heuristic proposer explores the same space and is labelled as such.
 4. Every hypothesis is **pre-registered** (spec frozen, timestamped) before testing.
-5. Each is replayed on the holdout — no lookahead, net of fees — against a **matched random baseline** (same timing, filters and exits, random pair, five seeds). The live system's own logged LLM picks are replayed too, as an ablation.
+5. Each is replayed on the holdout — no lookahead, net of fees — against a **matched random baseline**: for every trade, a random other pair held over the exact same entry and exit times (five seeds), so only the pair choice differs. The live system's own logged LLM picks are replayed too, as an ablation.
 6. Fixed verdict rule: **accepted** only if the 95% confidence interval of (strategy − random) is above zero, with ≥ 20 trades over ≥ 3 days. Intervals come from a **day-block bootstrap**, because trades on the same day are not independent. Previously accepted hypotheses are re-tested and **retired** if they stop holding.
 7. The LLM writes a journal entry from the final numbers.
 
@@ -87,6 +89,43 @@ python -m osmia --research                           # LLM proposer, if one is c
 ```
 
 Regenerate the dataset with `python scripts/make_demo_dataset.py --days 21`.
+
+## Dashboard and public demo
+
+`python -m osmia --serve` (needs `pip install -e ".[web]"`) starts a FastAPI dashboard on port 8000:
+
+- **Overview** — research cycles, hypothesis verdicts, holdout equity curves, market context.
+- **Hypotheses** — every pre-registered hypothesis with its frozen spec, holdout result and verdict.
+- **Journal** — the research notebook, one entry per cycle (LLM-written, rendered sanitised).
+- **Try a strategy** — visitors tune the strategy and replay it on the stored prices against the matched random baseline. Inputs are clamped, only the rule selector is allowed (no LLM calls), one replay runs at a time, and results are cached.
+- JSON API under `/api/*`, OpenAPI docs at `/api/docs`.
+
+The dashboard only reads. In live mode the scheduler refreshes `snapshot.duckdb` every 5 minutes for it, so it never contends for DuckDB's single-writer lock.
+
+### Run the demo
+
+```bash
+# local
+python -m osmia --demo-build      # load demo/prices_5m.csv.gz, run 3 research cycles
+python -m osmia --serve           # http://localhost:8000
+
+# Docker: the research DB is baked into the image, so it starts instantly
+docker compose up --build         # http://localhost:8000
+
+# Fly.io (scale-to-zero, no secrets needed)
+fly launch --no-deploy --copy-config --name <your-app-name>
+fly deploy
+```
+
+**LLM answers in the demo:** the public demo never calls an LLM. Record a real run once with `OSMIA_LLM_CACHE=readwrite OSMIA_LLM_CACHE_PATH=demo/llm_cache.sqlite python -m osmia --demo-build` (with your LLM configured), commit `demo/llm_cache.sqlite`, and the image build replays those proposals and journal entries with `OSMIA_LLM_CACHE=readonly`. Without a recording, the heuristic proposer runs and is labelled as such everywhere.
+
+### Live system in Docker
+
+```bash
+cp .env.example .env              # LLM endpoint, exchange, optional Discord
+docker compose --profile live up --build                       # scheduler + dashboard on :8001
+docker compose --profile live --profile ollama up --build      # plus a local Ollama LLM
+```
 
 ## Production deployment
 

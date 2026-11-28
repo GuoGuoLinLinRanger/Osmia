@@ -54,6 +54,12 @@ def main(argv: list[str] | None = None) -> None:
                      help='Run every job on its schedule in this one process (Ctrl-C to stop)')
     grp.add_argument('--backup',         action='store_true',
                      help='Checkpoint and copy the DuckDB file to OSMIA_HOME/backups')
+    grp.add_argument('--serve',          action='store_true',
+                     help='Run the web dashboard (needs osmia[web]); --host/--port or $PORT')
+    grp.add_argument('--snapshot',       action='store_true',
+                     help='Copy the DB to OSMIA_HOME/snapshot.duckdb for the dashboard')
+    grp.add_argument('--demo-build',     action='store_true',
+                     help='Build the demo DB: load demo prices, run research cycles if none exist')
     grp.add_argument('--research',       action='store_true',
                      help='Run one research cycle: propose, pre-register and test hypotheses')
     grp.add_argument('--demo-load',      type=str, default=None, metavar='CSV',
@@ -89,6 +95,9 @@ def main(argv: list[str] | None = None) -> None:
                         help='Most recent fraction of data held out for verdicts (--research)')
     parser.add_argument('--research-days', type=float, default=None,
                         help='Only use the last N days of data (--research)')
+    parser.add_argument('--host',         default='0.0.0.0', help='--serve bind address')
+    parser.add_argument('--port',         type=int, default=None, help='--serve port (default $PORT or 8000)')
+    parser.add_argument('--cycles',       type=int, default=3, help='Research cycles for --demo-build')
     parser.add_argument('--no-llm',       action='store_true',
                         help='Research with the heuristic proposer only')
     args = parser.parse_args(argv)
@@ -100,6 +109,24 @@ def main(argv: list[str] | None = None) -> None:
     if args.backup:
         from .backup import run_backup
         run_backup()
+        return
+    if args.serve:
+        import os
+        try:
+            import uvicorn
+            from .web.app import create_app
+        except ImportError:
+            sys.exit("The dashboard needs: pip install 'osmia[web]'")
+        uvicorn.run(create_app(), host=args.host,
+                    port=args.port or int(os.getenv('PORT', '8000')), log_level='info')
+        return
+    if args.snapshot:
+        from .backup import run_snapshot
+        run_snapshot()
+        return
+    if args.demo_build:
+        from .demo import build_demo
+        build_demo(cycles=max(1, min(args.cycles, 10)))
         return
     if args.research:
         from .research.loop import run_research_cycle

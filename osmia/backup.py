@@ -53,5 +53,24 @@ def run_backup() -> Path | None:
     return backup_path
 
 
+def run_snapshot() -> Path | None:
+    """Copy the live DB to OSMIA_HOME/snapshot.duckdb for the dashboard to read.
+    Written to a temp file then renamed, so readers never see a half copy."""
+    db_path = Path(config.DB_PATH)
+    if not db_path.exists():
+        return None
+    snap = config.OSMIA_HOME / 'snapshot.duckdb'
+    tmp = snap.with_suffix('.duckdb.tmp')
+    try:
+        con = duckdb.connect(str(db_path))
+        con.execute('CHECKPOINT')
+        con.close()
+    except Exception as e:
+        print(f'  Checkpoint failed (copying anyway): {e}', file=sys.stderr)
+    shutil.copy2(str(db_path), str(tmp))
+    tmp.replace(snap)
+    return snap
+
+
 if __name__ == '__main__':
     run_backup()

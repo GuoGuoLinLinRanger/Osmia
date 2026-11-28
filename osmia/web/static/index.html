@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Osmia — autonomous LLM market research</title>
+  <meta name="description" content="An LLM proposes market hypotheses, pre-registers them, and tests them on unseen data against random baselines.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22none%22 stroke=%22%231f6f66%22 stroke-width=%222%22/%3E%3Cpath d=%22M8 1a7 7 0 0 1 0 14z%22 fill=%22%231f6f66%22/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">◐</span>
+        <div>
+          <h1>Osmia</h1>
+          <p class="tag">An LLM proposes market hypotheses, pre-registers them, and tests them on data it has never seen — against random baselines, net of fees.</p>
+        </div>
+      </div>
+      <div id="modeBadge" class="badge" hidden></div>
+    </div>
+    <nav class="wrap tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-tab="overview">Overview</button>
+      <button role="tab" aria-selected="false" data-tab="hypotheses">Hypotheses</button>
+      <button role="tab" aria-selected="false" data-tab="journal">Journal</button>
+      <button role="tab" aria-selected="false" data-tab="try">Try a strategy</button>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section id="tab-overview" class="tab" role="tabpanel">
+      <div class="stats" id="stats"></div>
+      <div class="grid2">
+        <article class="card">
+          <h2>How a cycle works</h2>
+          <ol class="steps">
+            <li><b>Split</b> price history in time: train | holdout (latest 30%).</li>
+            <li><b>Propose</b> — the LLM reads <em>training</em> evidence only and suggests falsifiable hypotheses.</li>
+            <li><b>Pre-register</b> each one (parameters frozen, timestamped) before any test.</li>
+            <li><b>Replay</b> on the holdout, no lookahead, net of fees, against a matched random baseline: for every trade, a random other pair held over the exact same entry and exit times.</li>
+            <li><b>Decide</b> by a fixed rule: accepted only if the 95% CI of (strategy − random) is above zero. Intervals use a day-block bootstrap.</li>
+            <li><b>Write up</b> the cycle in the journal; re-test and retire earlier winners.</li>
+          </ol>
+        </article>
+        <article class="card">
+          <h2>Latest cycle</h2>
+          <div id="latestRun" class="muted">Loading…</div>
+        </article>
+      </div>
+      <article class="card">
+        <h2>Holdout equity, latest cycle <span class="hint">cumulative % per trade, net of fees</span></h2>
+        <div class="chart"><canvas id="equityChart"></canvas></div>
+        <p class="note" id="equityNote"></p>
+      </article>
+      <article class="card">
+        <h2>Market over the data window <span class="hint">each asset rebased to 100</span></h2>
+        <div class="chart short"><canvas id="priceChart"></canvas></div>
+      </article>
+    </section>
+
+    <section id="tab-hypotheses" class="tab" role="tabpanel" hidden>
+      <div class="filters" id="statusFilters"></div>
+      <div id="hypList"></div>
+    </section>
+
+    <section id="tab-journal" class="tab" role="tabpanel" hidden>
+      <div id="journal"></div>
+    </section>
+
+    <section id="tab-try" class="tab" role="tabpanel" hidden>
+      <div class="grid-try">
+        <form id="tryForm" class="card">
+          <h2>Strategy parameters</h2>
+          <p class="note">Pair mean reversion: when BASE/QUOTE is unusually cheap (robust z below the entry threshold), sell QUOTE, buy BASE; exit on reversion, timeout or stop.</p>
+          <div id="fields"></div>
+          <div class="row">
+            <button type="submit" class="primary" id="runBtn">Run replay</button>
+            <button type="button" id="resetBtn">Reset</button>
+          </div>
+        </form>
+        <div>
+          <article class="card">
+            <h2>Result <span class="hint" id="tryHint"></span></h2>
+            <div id="tryStats" class="muted">Pick parameters and run a replay. Results are cached, so popular settings return instantly.</div>
+            <div class="chart"><canvas id="tryChart"></canvas></div>
+            <p class="note warn">This replay is in-sample over all stored data: good for building intuition, not evidence. Only the pre-registered holdout tests in the research loop count.</p>
+          </article>
+          <article class="card">
+            <h2>Last trades</h2>
+            <div id="tryTrades" class="table-wrap"></div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    Paper trading only — Osmia never places real orders.
+    <a href="https://github.com/GuoGuoLinLinRanger/Osmia">Source</a> · <a href="/api/docs">API</a>
+  </footer>
+</body>
+</html>

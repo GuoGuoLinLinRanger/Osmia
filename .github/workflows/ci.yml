@@ -40,3 +40,24 @@ jobs:
           python -m osmia --init-db
           python -m osmia --backup
           python -m osmia --help > /dev/null
+
+  docker:
+    # Builds the public-demo image (bakes the research DB) and checks the
+    # container serves the dashboard and a replay.
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build demo image
+        run: docker build --build-arg DEMO_CYCLES=2 -t osmia-demo .
+      - name: Run and probe
+        run: |
+          docker run -d --name osmia -p 8000:8000 osmia-demo
+          for i in $(seq 1 30); do curl -fsS localhost:8000/api/health && break; sleep 2; done
+          curl -fsS localhost:8000/ | grep -q Osmia
+          curl -fsS localhost:8000/api/overview | python -c "import sys,json; o=json.load(sys.stdin); assert o['hypotheses']['runs']==2, o; print(o['hypotheses'])"
+          curl -fsS -X POST localhost:8000/api/replay -H 'Content-Type: application/json' -d '{"z_entry": -2.5}' \
+            | python -c "import sys,json; r=json.load(sys.stdin); assert r['strategy']['n']>0; print(r['strategy'])"
+      - name: Container logs
+        if: always()
+        run: docker logs osmia || true

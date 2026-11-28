@@ -1,0 +1,52 @@
+# Public demo (default): read-only dashboard over a baked-in research database.
+#   docker compose up --build            -> http://localhost:8000
+#
+# Live research system: scheduler + dashboard sharing a volume. Put your LLM
+# endpoint and exchange in .env (see .env.example).
+#   docker compose --profile live up --build
+# Add a fully local LLM with Ollama, then set
+#   OSMIA_LLM_URL=http://ollama:11434/v1/chat/completions  OSMIA_LLM_MODEL=qwen2.5:7b
+#   docker compose --profile live --profile ollama up --build
+#   docker compose exec ollama ollama pull qwen2.5:7b
+
+services:
+  demo:
+    build: .
+    ports: ["8000:8000"]
+    restart: unless-stopped
+
+  worker:
+    profiles: ["live"]
+    build:
+      context: .
+      args: { OSMIA_DEMO: "0" }
+    command: ["python", "-m", "osmia", "--run"]
+    env_file: [{ path: .env, required: false }]
+    environment:
+      OSMIA_HOME: /data
+    volumes: ["osmia-data:/data"]
+    restart: unless-stopped
+
+  web:
+    profiles: ["live"]
+    build:
+      context: .
+      args: { OSMIA_DEMO: "0" }
+    # Reads /data/snapshot.duckdb, which the worker refreshes every 5 minutes.
+    command: ["python", "-m", "osmia", "--serve", "--port", "8000"]
+    environment:
+      OSMIA_HOME: /data
+    volumes: ["osmia-data:/data"]
+    ports: ["8001:8000"]
+    depends_on: [worker]
+    restart: unless-stopped
+
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:0.5.7
+    volumes: ["ollama:/root/.ollama"]
+    restart: unless-stopped
+
+volumes:
+  osmia-data:
+  ollama:

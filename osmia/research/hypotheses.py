@@ -67,7 +67,7 @@ unseen data. Each one changes a few parameters of this space:
 {_space_description()}
 {sel_note}
 Each will be pre-registered and judged ONLY on a later holdout period you have not seen,
-against a random-pair baseline with the same timing and exits. Prefer hypotheses with a
+against random pairs held over the same entry and exit times. Prefer hypotheses with a
 clear mechanism; avoid fitting noise in the training numbers.
 
 Respond with ONLY a JSON array of {n} objects:
