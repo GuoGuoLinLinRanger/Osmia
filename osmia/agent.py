@@ -23,6 +23,7 @@ from .notify import (
     discord_send, discord_signal_suppressed, discord_trade_closed,
     discord_trade_open_fiat, discord_trade_open_pair,
 )
+from .research.promotion import get_active
 from .portfolio import (
     _auto_close_trades, _close_trade, _get_latest_fantasy_balances, _insert_trade,
     _pair_at_max_trades, _pair_on_cooldown, _settle_closed_to_usdt,
@@ -204,6 +205,10 @@ def _log_verdict(con, verdict, confidence, top_row, mode,
     ts       = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     z_score  = float(top_row['z_score']) if top_row is not None else None
     top_pair = verdict.get('top_pair') or 'none'
+    if top_pair == 'none':
+        # (timestamp, top_pair) is the key: a pair and a fiat "no signal" in the
+        # same minute used to collide and one was silently dropped.
+        top_pair = f'none-{mode}'
     con.execute("""
         INSERT OR IGNORE INTO llm_verdicts
             (timestamp, mode, top_pair, z_score, confidence_score,
@@ -423,12 +428,17 @@ def analyze_pairs(con: duckdb.DuckDBPyConnection,
     print(f"  Market: {fng_lbl} (Official F&G {fng_val} | Synthetic {fg_synth}) — {fng_narrative}")
     print("  " + macro_block.replace("\n", "\n  "))
 
-    candidates, quote_warn, base_warn = build_candidates(con, fng_adj, relaxed_assets)
+    # Research -> live: the promoted hypothesis (if any) sets the entry rule and exits.
+    spec, promo = get_active(con)
+    exit_spec = spec if promo else None
+    print(f"  Strategy: {'promoted ' + promo['hypothesis_id'] + ' (' + spec.name + ')' if promo else 'default'}"
+          f" | z<{spec.z_entry} over {spec.window_hours:g}h, quotes={spec.quotes}, btc={spec.btc_regime}")
+    candidates, quote_warn, base_warn = build_candidates(con, fng_adj, relaxed_assets, spec)
 
     prices     = get_current_prices(con)
     etf_flow_m = fg_data.get('etf_flow_usd_m') or _get_macro_cache_float(con, 'etf_flow_usd_m')
     empty_zs   = {}
-    pre_closed = _auto_close_trades(con, prices, empty_zs, fng_val, etf_flow_m, fg_synth)
+    pre_closed = _auto_close_trades(con, prices, empty_zs, fng_val, etf_flow_m, fg_synth, exit_spec)
     if pre_closed:
         print(f"\n  ✅ Auto-closed {pre_closed} trade(s) (expiry/veto) before signal scan")
 
@@ -466,10 +476,10 @@ def analyze_pairs(con: duckdb.DuckDBPyConnection,
     open_pairs = [f"{b}/{s_}" for s_, b in con.execute(
         "SELECT sell_asset, buy_asset FROM fantasy_trades "
         "WHERE status='open' AND mode='pair'").fetchall()]
-    current_zs.update({p: z for p, z in get_pair_zscores(con, open_pairs).items()
+    current_zs.update({p: z for p, z in get_pair_zscores(con, open_pairs, spec).items()
                        if p not in current_zs})
 
-    closed = _auto_close_trades(con, prices, current_zs, fng_val, etf_flow_m, fg_synth)
+    closed = _auto_close_trades(con, prices, current_zs, fng_val, etf_flow_m, fg_synth, exit_spec)
     if closed:
         print(f"\n  ✅ Auto-closed {closed} fantasy trade(s)")
 

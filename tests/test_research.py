@@ -107,11 +107,13 @@ def test_day_block_ci_is_wider_than_naive_when_days_cluster():
 
 def test_verdict_rules():
     good = {'n': 50, 'days': 5, 'mean_pct': 0.3}
-    assert stats.verdict(good, {'ci_low': 0.1, 'ci_high': 0.5}, 20) == 'accepted'
-    assert stats.verdict(good, {'ci_low': -0.5, 'ci_high': -0.1}, 20) == 'rejected'
-    assert stats.verdict(good, {'ci_low': -0.1, 'ci_high': 0.5}, 20) == 'inconclusive'
-    assert stats.verdict({**good, 'n': 10}, {'ci_low': 0.1, 'ci_high': 0.5}, 20) == 'inconclusive'
-    assert stats.verdict({**good, 'mean_pct': -0.1}, {'ci_low': 0.1, 'ci_high': 0.5}, 20) == 'inconclusive'
+    sig = {'ci_low': 0.1, 'ci_high': 0.5, 'p_value': 0.004}
+    assert stats.verdict(good, sig, 20) == 'accepted'
+    assert stats.verdict(good, sig, 20, q_value=0.2) == 'inconclusive'      # not significant after FDR
+    assert stats.verdict(good, {'ci_low': -0.5, 'ci_high': -0.1, 'p_value': 0.99}, 20) == 'rejected'
+    assert stats.verdict(good, {'ci_low': -0.1, 'ci_high': 0.5, 'p_value': 0.2}, 20) == 'inconclusive'
+    assert stats.verdict({**good, 'n': 10}, sig, 20) == 'inconclusive'
+    assert stats.verdict({**good, 'mean_pct': -0.1}, sig, 20) == 'inconclusive'
 
 
 # ── the research loop ────────────────────────────────────────────────────────

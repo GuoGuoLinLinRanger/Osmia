@@ -167,29 +167,7 @@ CREATE TABLE IF NOT EXISTS exit_log (
 );
 """
 
-DDL_MINE_PROCEEDS = """
-CREATE TABLE IF NOT EXISTS mine_proceeds (
-    injected_at    TIMESTAMPTZ PRIMARY KEY,
-    amount_usdt    DOUBLE NOT NULL,
-    balance_before DOUBLE,
-    balance_after  DOUBLE,
-    note           VARCHAR DEFAULT 'nightly_mine_injection'
-);
-"""
-
 # v1.4: Feature 2 — unMineable payment dedup log
-DDL_MINE_INJECTIONS = """
-CREATE TABLE IF NOT EXISTS mine_injections (
-    injection_id   VARCHAR PRIMARY KEY,   -- coin + payment_ts yyyymmddHHMMSS
-    coin           VARCHAR NOT NULL,
-    amount         DOUBLE  NOT NULL,
-    payment_ts     TIMESTAMPTZ NOT NULL,
-    detected_at    TIMESTAMPTZ NOT NULL,
-    injected_usdt  DOUBLE,
-    discord_sent   BOOLEAN DEFAULT FALSE
-);
-"""
-
 # v1.4: Feature 4 — 6h report feedback loop
 DDL_REPORT_INSIGHTS_SEQ = "CREATE SEQUENCE IF NOT EXISTS report_insights_id_seq START 1;"
 
@@ -354,10 +332,8 @@ def init_db(con: duckdb.DuckDBPyConnection) -> None:
     con.execute(DDL_PAIR_REPUTATION)     # v0.9
     con.execute(DDL_MACRO_CACHE)         # v0.9
     con.execute(DDL_EXIT_LOG)            # v0.9
-    con.execute(DDL_MINE_PROCEEDS)       # v1.0
     con.execute(DDL_FG_HISTORY_SEQ)      # v1.1
     con.execute(DDL_FG_HISTORY)          # v1.1
-    con.execute(DDL_MINE_INJECTIONS)     # v1.4
     con.execute(DDL_REPORT_INSIGHTS_SEQ) # v1.4
     con.execute(DDL_REPORT_INSIGHTS)     # v1.4
     con.execute(DDL_RESEARCH_RUNS)       # v1.6
@@ -407,6 +383,9 @@ def init_db(con: duckdb.DuckDBPyConnection) -> None:
     _add_col_if_missing(con, 'fg_history', 'fg_retail_coingecko', 'INTEGER')
     # v1.4: order book liquidity score per verdict
     _add_col_if_missing(con, 'llm_verdicts', 'liquidity_score', 'FLOAT')
+    # v1.6: research FDR
+    _add_col_if_missing(con, 'strategy_results', 'p_value', 'DOUBLE')
+    _add_col_if_missing(con, 'strategy_results', 'q_value', 'DOUBLE')
     # Backfill canonical_pair_id for existing trades
     con.execute("""
         UPDATE fantasy_trades

@@ -21,7 +21,10 @@ from dataclasses import asdict, dataclass, field
 import numpy as np
 import pandas as pd
 
-from ..config import BINANCE_TAKER_FEE, MAD_CONSISTENCY, Z_SCORE_CLAMP
+from ..config import (
+    BINANCE_TAKER_FEE, MAD_CONSISTENCY, MAX_HOLD_HOURS, SIGNAL_RECENT_HOURS,
+    SIGNAL_WINDOW_HOURS, Z_SCORE_CLAMP, ZSCORE_BUY_THRESH,
+)
 from ..core import trade_route
 
 ASSUMED_SPREAD_PCT = 0.05      # per round trip, on top of fees (replay has no order book)
@@ -48,13 +51,14 @@ CHOICES = {
 
 @dataclass(frozen=True)
 class StrategySpec:
+    # Defaults = what the live trader does when no hypothesis has been promoted.
     name:           str   = 'baseline-rule'
-    z_entry:        float = -2.0     # open when z < z_entry (on both windows)
-    z_exit:         float = 0.0      # close when z > z_exit (reverted)
-    window_hours:   float = 24.0     # trailing window for the median/MAD
-    recent_hours:   float = 2.0      # dislocation must also hold on this window
-    max_hold_hours: float = 24.0
-    stop_loss_pct:  float = -10.0    # net % on the position
+    z_entry:        float = ZSCORE_BUY_THRESH      # open when z < z_entry (both windows)
+    z_exit:         float = 0.0                    # close when z > z_exit (reverted)
+    window_hours:   float = SIGNAL_WINDOW_HOURS    # trailing window for the median/MAD
+    recent_hours:   float = SIGNAL_RECENT_HOURS    # dislocation must also hold here
+    max_hold_hours: float = float(MAX_HOLD_HOURS)
+    stop_loss_pct:  float = -12.0                  # net %; live uses -12 in neutral markets
     quotes:         str   = 'any'    # 'majors' = quote must be BTC or ETH
     btc_regime:     str   = 'any'    # only trade when BTC's 24h move is up/down
     selector:       str   = 'rule'

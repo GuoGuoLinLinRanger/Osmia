@@ -1,6 +1,5 @@
 """Discord notifications."""
 import math
-import random
 import sys
 from datetime import datetime, timezone
 
@@ -11,30 +10,6 @@ from . import config
 from .config import DIVERGENCE_THRESHOLD, MAX_TRADES_PER_PAIR, TRADE_COOLDOWN_MINUTES
 from .core import _trade_signal_label, asset_price, fg_classification, trade_pnl
 
-
-FERENGI_RULES: list[tuple[int, str]] = [
-    (3,   "Never spend more for an acquisition than you have to."),
-    (9,   "Opportunity plus instinct equals profit."),
-    (41,  "Profit is its own reward."),
-    (57,  "Good customers are as rare as latinum — treasure them."),
-    (74,  "Knowledge equals profit."),
-    (102, "Nature decays, but latinum lasts forever."),
-    (109, "Dignity and an empty sack is worth the sack."),
-    (125, "You can't make a deal if you're dead."),
-    (162, "Even in the worst of times, someone turns a profit."),
-    (189, "Let others keep their reputation. You keep their money."),
-    (211, "Employees are the rungs on the ladder of success."),
-    (239, "Never be afraid to mislabel a product."),
-    (284, "Deep down, everyone's a Ferengi."),
-    (299, "After you've exploited someone, it never hurts to thank them."),
-]
-
-def _ferengi_quote(pnl_pct: float) -> str:
-    """Return a Ferengi rule footer when pnl_pct >= 1.5%, else empty string."""
-    if pnl_pct < 1.5:
-        return ""
-    num, rule = random.choice(FERENGI_RULES)
-    return f"\n━━━━━━━━━━━━━━━━━━━━━━\n⚖️ Rule of Acquisition #{num}: \"{rule}\""
 
 def discord_send(message: str) -> None:
     if not config.DISCORD_WEBHOOK:
@@ -199,14 +174,11 @@ def discord_trade_closed(sell_asset: str, buy_asset: str,
             f"F&G at close: {fg_value} ({fg_classification(fg_value)})",
         ]))
 
-    ferengi = _ferengi_quote(pnl_pct)
-
     msg = (
         f"{emoji} {header}\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
         f"{detail}\n"
         f"{extra}"
-        f"{ferengi}"
     )
     discord_send(msg)
 
@@ -260,8 +232,6 @@ def discord_daily_pnl(con: duckdb.DuckDBPyConnection,
     win_rate = f"{wins_today}/{closed_today} ({round(wins_today/closed_today*100)}%)" \
                if closed_today else "n/a"
     date_str = datetime.now(timezone.utc).strftime('%Y-%m-%d')
-    num, rule = random.choice(FERENGI_RULES)
-    ferengi   = f"\n━━━━━━━━━━━━━━━━━━━━━━\n⚖️ Rule of Acquisition #{num}: \"{rule}\""
 
     msg = (
         f"📋 **OSMIA Daily — {date_str}**\n"
@@ -271,7 +241,6 @@ def discord_daily_pnl(con: duckdb.DuckDBPyConnection,
         f"Clean P&L today: {clean_pnl:+.2f} USDT\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
         f"📊 F&G: {fg_str}"
-        f"{ferengi}"
     )
     discord_send(msg)
 

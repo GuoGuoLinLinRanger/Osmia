@@ -15,7 +15,7 @@ os.environ["OSMIA_DISCORD_WEBHOOK"] = ""
 os.environ["OSMIA_LLM_URL"] = "http://127.0.0.1:9/unreachable"
 
 MODULES = ["config", "core", "store", "llm", "notify", "sources.market", "sources.news",
-           "sources.sentiment", "signals", "portfolio", "mining", "learning", "agent"]
+           "sources.sentiment", "signals", "portfolio", "learning", "agent"]
 
 
 @pytest.fixture(scope="session")

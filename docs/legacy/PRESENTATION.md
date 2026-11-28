@@ -9,7 +9,7 @@
 
 - Ingests live Binance data, finds statistical dislocations, asks a local Qwen model for a verdict, executes paper trades, and reports everything to Discord.
 - 100% self-hosted: the LLM runs on a machine on the LAN; no cloud AI, no exchange API keys, no real orders.
-- Co-built, iteratively, in 13 documented versions — from a 423-line prototype to a ~5,000-line production system.
+- Built solo, iteratively, in 13 documented versions — from a 423-line prototype to a ~5,000-line production system.
 
 ---
 

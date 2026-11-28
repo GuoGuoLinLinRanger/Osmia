@@ -25,6 +25,8 @@ python -m pyflakes osmia
 
 `history/` holds the frozen single-file versions (V0.2 → `TraderV13.py` v1.5) for reference only; never edit or import them.
 
+Human-facing docs: `docs/ARCHITECTURE.md`, `docs/RESEARCH_METHOD.md`, `docs/SECURITY.md`, `docs/OPERATIONS.md`. Keep them accurate when behaviour changes.
+
 ## Package layout (`osmia/`)
 
 Dependencies only point down this list (no cycles):
@@ -46,7 +48,7 @@ Dependencies only point down this list (no cycles):
 | `scheduler.py` | `--run` loop; `backup.py` DB backups; `cli.py` argparse entry |
 | `web/` | FastAPI dashboard (`--serve`): read-only `/api/*` + `static/` page; reads `snapshot.duckdb` when the scheduler holds the DB lock. `POST /api/replay` must stay bounded (sanitize_spec, rule selector only, one at a time, cached). |
 | `demo.py` | `--demo-build`: load demo prices, run research cycles (baked into the Docker image) |
-| `research/` | `data` (price matrix, CSV import), `replay` (StrategySpec + no-lookahead backtest), `stats` (day-block bootstrap, fixed verdict rule), `hypotheses` (LLM/heuristic proposals), `journal`, `loop` (`--research`) |
+| `research/` | `data` (price matrix, CSV import), `replay` (StrategySpec + no-lookahead backtest + `matched_random`), `stats` (day-block bootstrap, p-values, Benjamini–Hochberg, fixed verdict rule), `hypotheses` (LLM/heuristic proposals), `journal`, `loop` (`--research`), `promotion` (accepted spec → live trader) |
 
 ## Research layer rules
 
@@ -54,6 +56,8 @@ Dependencies only point down this list (no cycles):
 - Hypotheses are written to `hypotheses` with status `registered` **before** any replay; the verdict rule (`stats.verdict`) is fixed: accepted only if the holdout 95% CI of (strategy − matched random baseline: `replay.matched_random`, a random other pair over each trade's exact entry/exit times) is above 0 with ≥ 20 trades over ≥ 3 days.
 - The proposer sees training-period numbers only, plus outcomes of past hypotheses whose data ended before the current holdout (`_tested_context`). Never pass holdout results into a proposal prompt.
 - Replay must only use bars ≤ t at step t (`test_replay_has_no_lookahead`). Returns are net of round-trip fees.
+- **One signal definition:** `signals.pair_signal` (live) and `research/replay.py` (research) both compute the robust z of log(BASE/QUOTE) over `window_hours`, confirmed over `recent_hours`; `test_live_signal_equals_research_signal` guards it. Change both or neither.
+- Verdicts use BH q-values over every hypothesis on an overlapping holdout; earlier winners are retired when they fail newer data or lose significance. The best accepted spec is stored in `bot_state['active_strategy']` and drives live entries and exits (`agent.analyze_pairs`, `portfolio._auto_close_trades(exit_spec=...)`).
 - `OSMIA_LLM_CACHE=readwrite` records LLM answers; `readonly` serves them only (the public demo).
 
 ## Rules that are easy to break

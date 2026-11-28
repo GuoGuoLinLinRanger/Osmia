@@ -15,7 +15,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -27,11 +27,55 @@ from ..research.data import load_price_matrix
 from ..research.replay import (
     BOUNDS, CHOICES, StrategySpec, basket_return_pct, matched_random, replay, sanitize_spec,
 )
+from ..research.promotion import get_active
 from .db import read_conn
 
 STATIC = Path(__file__).resolve().parent / 'static'
 PRICE_TTL_S = 600
 REPLAY_SEEDS = (1, 2, 3)
+RATE_LIMIT = (6, 60.0)          # replays per client per 60 s
+
+# Strict CSP: scripts only from this origin and the pinned, SRI-checked cdnjs
+# files; no inline script; no framing. Chart.js only needs canvas.
+SECURITY_HEADERS = {
+    'Content-Security-Policy': (
+        "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; "
+        "style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+        "font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+        "form-action 'self'"),
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+}
+
+
+class _RateLimiter:
+    """Sliding-window limit per client. In-memory, so per process: enough for
+    one small demo machine. The client key is Fly's Fly-Client-IP header (set by
+    Fly's proxy, not by the client) when present, else the socket address."""
+
+    def __init__(self, limit: int, window_s: float):
+        self.limit, self.window = limit, window_s
+        self.hits: dict[str, list[float]] = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            q = [t for t in self.hits.get(key, []) if now - t < self.window]
+            if len(q) >= self.limit:
+                self.hits[key] = q
+                return False
+            q.append(now)
+            self.hits[key] = q
+            if len(self.hits) > 10_000:          # bound memory
+                self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < self.window}
+            return True
+
+
+def _client_key(request: Request) -> str:
+    return request.headers.get('fly-client-ip') or (request.client.host if request.client else 'unknown')
 
 
 def _clean(obj):
@@ -111,6 +155,17 @@ def create_app(warm: bool = True) -> FastAPI:
                   lifespan=lifespan)
     replay_lock = threading.Lock()
     replay_cache: OrderedDict[str, dict] = OrderedDict()
+    limiter = _RateLimiter(*RATE_LIMIT)
+
+    @app.middleware('http')
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for k, v in SECURITY_HEADERS.items():
+            response.headers.setdefault(k, v)
+        if request.url.path.startswith('/api/docs'):
+            # Swagger UI needs its own CDN and an inline bootstrap script.
+            del response.headers['Content-Security-Policy']
+        return response
 
     @app.get('/api/health')
     def health():
@@ -129,6 +184,7 @@ def create_app(warm: bool = True) -> FastAPI:
                                    WHERE finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 1""")
             authors = dict(con.execute("""SELECT author, COUNT(*) FROM hypotheses
                                           WHERE author != 'baseline' GROUP BY 1""").fetchall())
+            _, active = get_active(con)
         if latest:
             latest[0]['summary'] = _loads(latest[0]['summary'])
         return _clean({
@@ -137,6 +193,7 @@ def create_app(warm: bool = True) -> FastAPI:
             'data': {'start': data[0], 'end': data[1], 'assets': data[2], 'rows': data[3]},
             'hypotheses': {'by_status': status, 'by_author': authors, 'runs': runs},
             'latest_run': latest[0] if latest else None,
+            'active_strategy': active,
         })
 
     @app.get('/api/runs')
@@ -238,7 +295,9 @@ def create_app(warm: bool = True) -> FastAPI:
         }
 
     @app.post('/api/replay')
-    async def replay_endpoint(req: ReplayRequest):
+    async def replay_endpoint(req: ReplayRequest, request: Request):
+        if not limiter.allow(_client_key(request)):
+            raise HTTPException(429, f'rate limit: {RATE_LIMIT[0]} replays per minute')
         raw = {k: v for k, v in req.model_dump().items() if v is not None}
         spec = sanitize_spec({**raw, 'selector': 'rule'}, name='visitor')
         key = json.dumps(spec.params(), sort_keys=True)

@@ -7,9 +7,9 @@
   <meta name="description" content="An LLM proposes market hypotheses, pre-registers them, and tests them on unseen data against random baselines.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22none%22 stroke=%22%231f6f66%22 stroke-width=%222%22/%3E%3Cpath d=%22M8 1a7 7 0 0 1 0 14z%22 fill=%22%231f6f66%22/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/style.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" defer></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js" integrity="sha384-bs/nf9FbdNouRbMiFcrcZfLXYPKiPaGVGplVbv7dLGECccEXDW+S3zjqSKR5ZEaD" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous" referrerpolicy="no-referrer" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -43,13 +43,15 @@
             <li><b>Propose</b> — the LLM reads <em>training</em> evidence only and suggests falsifiable hypotheses.</li>
             <li><b>Pre-register</b> each one (parameters frozen, timestamped) before any test.</li>
             <li><b>Replay</b> on the holdout, no lookahead, net of fees, against a matched random baseline: for every trade, a random other pair held over the exact same entry and exit times.</li>
-            <li><b>Decide</b> by a fixed rule: accepted only if the 95% CI of (strategy − random) is above zero. Intervals use a day-block bootstrap.</li>
+            <li><b>Decide</b> by a fixed rule: accepted only if it beats random with a false-discovery-adjusted q ≤ 0.05 (Benjamini–Hochberg over every test on this holdout), with ≥ 20 trades. Intervals use a day-block bootstrap.</li>
             <li><b>Write up</b> the cycle in the journal; re-test and retire earlier winners.</li>
           </ol>
         </article>
         <article class="card">
           <h2>Latest cycle</h2>
           <div id="latestRun" class="muted">Loading…</div>
+          <h2 class="sub">Live paper trader is using</h2>
+          <div id="activeStrategy" class="muted">Loading…</div>
         </article>
       </div>
       <article class="card">

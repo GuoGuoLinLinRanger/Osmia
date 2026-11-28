@@ -8,9 +8,11 @@
   5. Replay each on train and holdout. Each is judged against a *matched* random
      baseline: for every trade, a random other pair over the same entry and exit
      moments (several seeds), so only the pair choice differs.
-  6. Apply the fixed verdict rule (stats.verdict); re-test earlier accepted
-     hypotheses on the new holdout and retire those that no longer hold.
-  7. Write everything to the DB and a journal entry.
+  6. Apply the fixed verdict rule (stats.verdict) with Benjamini-Hochberg
+     q-values over every hypothesis tested on an overlapping holdout; retire
+     earlier winners that fail on newer data or lose significance.
+  7. Promote the best accepted hypothesis to the live paper trader (promotion).
+  8. Write everything to the DB and a journal entry.
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ from . import stats
 from .data import load_price_matrix
 from .hypotheses import propose_heuristic, propose_llm, spec_key
 from .journal import write_entry
+from .promotion import update_active_strategy
 from .replay import StrategySpec, basket_return_pct, matched_random, replay, sanitize_spec
 
 RANDOM_SEEDS  = (1, 2, 3, 4, 5)
@@ -203,7 +206,7 @@ def run_research_cycle(n_hypotheses: int = 3, holdout_frac: float = 0.3,
                      e.get('rationale', ''), json.dumps(e['spec'].params()), MIN_TRADES])
     con.close()
 
-    # 5-6. test
+    # 5. test: replay train + holdout, each against its matched random baseline
     rows = []
     for e in entries:
         spec = e['spec']
@@ -212,48 +215,88 @@ def run_research_cycle(n_hypotheses: int = 3, holdout_frac: float = 0.3,
         ho = replay(prices, spec, picker=picker, start=holdout_start)
         tr_s, tr_c = _segment_stats(tr, _random_matched(train, spec, tr))
         ho_s, ho_c = _segment_stats(ho, _random_matched(prices, spec, ho))
-        v = stats.verdict(ho_s, ho_c, MIN_TRADES)
         rows.append({**e, 'name': spec.name, 'train': tr_s, 'train_vs_random': tr_c,
-                     'holdout': ho_s, 'vs_random': ho_c, 'verdict': v,
-                     'equity': stats.equity_curve(ho)})
-        print(f"  {spec.name:28s} holdout n={ho_s['n']:4d} mean={ho_s['mean_pct']} "
-              f"vs random={ho_c['diff_pct']} [{ho_c['ci_low']}, {ho_c['ci_high']}] → {v}")
+                     'holdout': ho_s, 'vs_random': ho_c, 'equity': stats.equity_curve(ho)})
 
+    # 6. decide. q-values control the false discovery rate over the whole family
+    # of hypotheses tested on a holdout overlapping this one (earlier cycles on
+    # the same data count too), so re-using a holdout raises the bar.
+    con = get_conn()
+    family = con.execute("""
+        SELECT h.hypothesis_id, h.status, r.p_value
+        FROM strategy_results r
+        JOIN hypotheses h USING (hypothesis_id)
+        JOIN research_runs rr ON rr.run_id = r.run_id
+        WHERE r.segment = 'holdout' AND h.author != 'baseline' AND r.p_value IS NOT NULL
+          AND rr.holdout_start < ? AND rr.data_end > ?
+    """, [data_end, holdout_start]).fetchall()
+    con.close()
+    tested_now = [r for r in rows if r['author'] != 'baseline' and r['vs_random']['p_value'] is not None]
+    pvals = [p for _, _, p in family] + [r['vs_random']['p_value'] for r in tested_now]
+    qvals = stats.bh_adjust(pvals)
+    q_prior = {hid: q for (hid, _, _), q in zip(family, qvals[:len(family)])}
+    for r, q in zip(tested_now, qvals[len(family):]):
+        r['q_value'] = q
+    for r in rows:
+        r.setdefault('q_value', None)
+        r['verdict'] = stats.verdict(r['holdout'], r['vs_random'], MIN_TRADES,
+                                     q_value=r['q_value'] if r['author'] != 'baseline' else None)
+        print(f"  {r['name']:28s} holdout n={r['holdout']['n']:4d} mean={r['holdout']['mean_pct']} "
+              f"vs random={r['vs_random']['diff_pct']} [{r['vs_random']['ci_low']}, "
+              f"{r['vs_random']['ci_high']}] q={r['q_value']} -> {r['verdict']}")
+
+    # Earlier winners are retired if they fail on new data, or if they are no
+    # longer significant once the larger family is FDR-adjusted.
     retired = []
     for hid, statement, spec_json, author in prior_accepted:
+        if hid in q_prior and q_prior[hid] > stats.FDR_ALPHA:
+            retired.append((hid, 'no longer significant after FDR over a larger family'))
+            continue
         spec = sanitize_spec(json.loads(spec_json))
         ho = replay(prices, spec, start=holdout_start)
-        s, c = _segment_stats(ho, _random_matched(prices, spec, ho))
-        if stats.verdict(s, c, MIN_TRADES) == 'rejected':
-            retired.append((hid, statement, s, c))
+        s_, c_ = _segment_stats(ho, _random_matched(prices, spec, ho))
+        if stats.verdict(s_, c_, MIN_TRADES) == 'rejected':
+            retired.append((hid, 'underperformed random on newer data'))
 
-    # 7. persist
+    # 7. persist, then promote
     basket = basket_return_pct(prices, start=holdout_start)
     run = {'run_id': run_id, 'data_start': f"{data_start:%Y-%m-%d %H:%M}",
            'data_end': f"{data_end:%Y-%m-%d %H:%M}", 'holdout_start': f"{holdout_start:%Y-%m-%d %H:%M}",
-           'basket_holdout_pct': basket, 'proposer': proposer}
+           'basket_holdout_pct': basket, 'proposer': proposer,
+           'family_size': len(pvals), 'holdout_reuse': len({h for h, _, _ in family})}
     con = get_conn()
     for r in rows:
-        for seg, s, c, eq in (('train', r['train'], r['train_vs_random'], None),
-                              ('holdout', r['holdout'], r['vs_random'], r['equity'])):
-            con.execute("INSERT OR REPLACE INTO strategy_results VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        [run_id, r['hypothesis_id'], seg, s['n'], s['days'], s['mean_pct'],
-                         s['ci_low'], s['ci_high'], s['win_rate'], s['total_pct'],
-                         c['diff_pct'], c['ci_low'], c['ci_high'], json.dumps(eq) if eq else None])
+        for seg, s_, c_, eq, q in (('train', r['train'], r['train_vs_random'], None, None),
+                                   ('holdout', r['holdout'], r['vs_random'], r['equity'], r['q_value'])):
+            con.execute("""INSERT OR REPLACE INTO strategy_results
+                (run_id, hypothesis_id, segment, n, days, mean_pct, ci_low, ci_high, win_rate,
+                 total_pct, diff_vs_random, diff_ci_low, diff_ci_high, equity, p_value, q_value)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                [run_id, r['hypothesis_id'], seg, s_['n'], s_['days'], s_['mean_pct'],
+                 s_['ci_low'], s_['ci_high'], s_['win_rate'], s_['total_pct'],
+                 c_['diff_pct'], c_['ci_low'], c_['ci_high'], json.dumps(eq) if eq else None,
+                 c_.get('p_value'), q])
         status = r['verdict'] if r['author'] != 'baseline' else 'baseline'
         con.execute("UPDATE hypotheses SET status=?, decided_at=?, result=? WHERE hypothesis_id=?",
                     [status, _now(), json.dumps({'holdout': r['holdout'], 'vs_random': r['vs_random'],
-                                                 'train': r['train']}, default=str), r['hypothesis_id']])
-    for hid, *_ in retired:
-        con.execute("UPDATE hypotheses SET status='retired', decided_at=? WHERE hypothesis_id=?", [_now(), hid])
+                                                 'q_value': r['q_value'], 'train': r['train']},
+                                                default=str), r['hypothesis_id']])
+    for hid, reason in retired:
+        con.execute("UPDATE hypotheses SET status='retired', decided_at=?, "
+                    "rationale=COALESCE(rationale, '') || ? WHERE hypothesis_id=?",
+                    [_now(), f" [retired: {reason}]", hid])
+    active = update_active_strategy(con)
     entry = write_entry(con, run, rows, use_llm=llm_ok)
     summary = {'proposer': proposer, 'journal_author': entry['author'],
                'accepted': [r['name'] for r in rows if r['verdict'] == 'accepted' and r['author'] != 'baseline'],
-               'retired': [h for h, *_ in retired], 'basket_holdout_pct': basket}
+               'retired': [h for h, _ in retired], 'basket_holdout_pct': basket,
+               'family_size': run['family_size'], 'holdout_reuse': run['holdout_reuse'],
+               'active_strategy': active['hypothesis_id'] if active else None}
     con.execute("UPDATE research_runs SET finished_at=?, summary=? WHERE run_id=?",
                 [_now(), json.dumps(summary), run_id])
     con.close()
     print(f"  accepted: {summary['accepted'] or 'none'}; retired: {summary['retired'] or 'none'}; "
+          f"FDR family {run['family_size']}; live strategy: {summary['active_strategy'] or 'default'}; "
           f"journal by {entry['author']}")
     return {'run_id': run_id, 'status': 'done', **summary, 'rows': rows}
 

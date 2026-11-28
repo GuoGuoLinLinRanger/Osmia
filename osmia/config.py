@@ -78,7 +78,10 @@ BACKFILL_TIMEFRAME     = '1m'
 TREND_SLOPE_THRESHOLD  = 0.00003  # normalised per-min ratio slope; old 0.01 never tripped
 REP_MIN_SAMPLES        = 3
 MAD_CONSISTENCY        = 1.4826
-RECENT_PAIR_SAMPLES    = 120      # minutes; dislocation must still be live on this window
+# The pair signal (shared by live trading and research replay): robust z of
+# log(BASE/QUOTE) over the trailing window, confirmed over the recent window.
+SIGNAL_WINDOW_HOURS    = 24.0
+SIGNAL_RECENT_HOURS    = 2.0
 Z_SCORE_CLAMP          = 8.0      # cap |robust z|; a stale long median manufactures z=-20+
 
 # Position sizing
@@ -100,11 +103,6 @@ V08_EPOCH = '2026-06-06 00:00'
 MIN_POSITION_USD     = 10.0    # hard floor per trade in USDT
 MIN_PROFIT_USD       = 1.0     # skip if expected entry profit < this
 _Z_PROFIT_FACTOR     = 0.01    # rough: each |z| unit → 1% expected price move (crypto mean reversion)
-
-# v1.4: Feature 2 — unMineable auto-injection
-UNMINEABLE_BASE_URL  = "https://api.unmineable.com/v4"
-UNMINEABLE_COINS     = ['XEL']               # coins to poll; extend as needed
-MINE_INJECT_GUARD_H  = 24                    # max one injection per coin per 24h
 
 # v1.4: Feature 3 — order book depth
 ORDER_BOOK_DEPTH          = 10     # bid/ask levels to fetch
@@ -186,18 +184,19 @@ FARSIDE_ETF_URL     = "https://farside.co.uk/bitcoin-etf-flow-all-data/"
 ETF_CACHE_SECONDS   = 3600   # 1h TTL for ETF flow in macro_cache
 
 # ── v1.1: 4-cohort F&G system ────────────────────────────────────────────────
-CRYPTOQUANT_INFLOW_URL  = "https://api.cryptoquant.com/v1/btc/exchange-flows/inflow?window=hour&limit=1"
-MEMPOOL_FEES_URL        = "https://mempool.space/api/v1/mining/blocks/fees/24h"
 MEMPOOL_HASHRATE_URL    = "https://mempool.space/api/v1/mining/hashrate/3m"
 FG_COHORT_CACHE_SECS    = 360    # 6-min grace window beyond 5-min cron
 DIVERGENCE_THRESHOLD    = 15     # abs(synthetic - official) >= this → ⚡ alert
 FG_TRADER_LOOKBACK_MINS = 30     # window for averaging Qwen confidence scores
 
+# 'trader' (the bot's own LLM confidence) is excluded: feeding the system's own
+# opinion back in as market sentiment is circular. 'onchain' is now only the
+# hashrate ribbon (the old fee and exchange-inflow inputs were constants).
 DEFAULT_COHORT_WEIGHTS = {
-    'retail':        0.25,
-    'institutional': 0.30,
-    'onchain':       0.25,
-    'trader':        0.20,
+    'retail':        0.45,
+    'institutional': 0.40,
+    'onchain':       0.15,
+    'trader':        0.00,
 }
 
 # ── v0.9: Feature 3 — news veto keywords ──────────────────────────────────────
@@ -232,4 +231,3 @@ _NEWS_NEGATIVE = {'crash', 'drop', 'sell', 'bear', 'hack', 'exploit', 'ban',
                   'delist', 'lawsuit', 'warning', 'fear', 'dump', 'sec',
                   'insolvency', 'shutdown', 'rug', 'scam', 'fraud'}
 
-MINE_PROCEEDS_GUARD_HOURS = 20

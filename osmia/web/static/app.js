@@ -95,6 +95,13 @@ async function overview() {
       $('#equityNote').textContent = 'Dashed = baselines (the default strategy and, when history exists, the live LLM\'s own picks). '
         + 'Every hypothesis is judged against a matched random baseline: a random other pair held over the same entry and exit times as each of its trades.';
     }
+    const act = o.active_strategy;
+    $('#activeStrategy').innerHTML = act
+      ? `<dl class="kv"><dt>Promoted</dt><dd>${esc(act.spec?.name || act.hypothesis_id)}</dd>
+           <dt>Claim</dt><dd>${esc(act.statement)}</dd>
+           <dt>q-value</dt><dd>${num(act.q_value, 4)}</dd><dt>Since</dt><dd>${day(act.promoted_at)}</dd></dl>`
+      : '<p>The <b>default</b> strategy. No hypothesis has passed the FDR-controlled holdout test yet, '
+        + 'so nothing has been promoted. When one does, the live paper trader adopts its entry rule and exits.</p>';
     const p = await api('/api/prices?bar_minutes=60');
     lineChart('priceChart', Object.entries(p.series).map(([a, ys], i) =>
       ({ ...series(a, ys.map((y, k) => ({ x: Date.parse(p.ts[k]), y })), i), borderWidth: 1 })));
@@ -168,6 +175,8 @@ async function tryTab() {
     el.addEventListener('input', sync); sync();
   });
   $('#resetBtn').onclick = () => { tryTab(); };
+  // Shareable link that shows a result straight away: /?run#try
+  if (new URLSearchParams(location.search).has('run')) $('#tryForm').requestSubmit();
 }
 
 $('#tryForm').addEventListener('submit', async (ev) => {

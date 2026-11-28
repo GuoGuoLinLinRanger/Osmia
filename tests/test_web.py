@@ -68,3 +68,24 @@ def test_replay_is_clamped_and_cached(client):
 def test_prices_endpoint(client):
     p = client.get("/api/prices?bar_minutes=60").json()
     assert len(p["series"]) == 6 and p["ts"]
+
+
+def test_security_headers(client):
+    r = client.get("/")
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'self' https://cdnjs.cloudflare.com" in csp and "frame-ancestors 'none'" in csp
+    assert r.headers["x-content-type-options"] == "nosniff"
+    html = r.text
+    assert html.count('integrity="sha384-') == 3          # every CDN script is SRI-pinned
+
+
+def test_overview_reports_live_strategy(client):
+    assert "active_strategy" in client.get("/api/overview").json()
+
+
+def test_replay_rate_limit(client):
+    codes = [client.post("/api/replay", json={"z_entry": -2.2},
+                         headers={"fly-client-ip": "203.0.113.9"}).status_code for _ in range(8)]
+    assert codes[:6] == [200] * 6 and codes[6:] == [429, 429]
+    other = client.post("/api/replay", json={"z_entry": -2.2}, headers={"fly-client-ip": "203.0.113.10"})
+    assert other.status_code == 200                      # limits are per client

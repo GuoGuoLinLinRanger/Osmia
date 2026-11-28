@@ -39,6 +39,7 @@ h1 { font: 600 30px/1.1 var(--serif); margin: 0; letter-spacing: -0.01em; }
 main { padding-top: 20px; padding-bottom: 32px; }
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 16px 18px; margin-bottom: 16px; }
 .card h2 { font: 600 16px var(--serif); margin: 0 0 10px; }
+.card h2.sub { margin-top: 16px; font-size: 14px; }
 .hint { font: 400 12px var(--sans); color: var(--muted); margin-left: 6px; }
 .muted { color: var(--muted); }
 .note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }

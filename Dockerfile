@@ -17,9 +17,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OSMIA_DEMO_PRICES=/app/demo/prices_5m.csv.gz
 
 WORKDIR /app
+# Pinned dependencies first (requirements.lock, from pip-compile) so builds
+# are reproducible and the layer caches; then the package itself.
+COPY requirements.lock ./
+RUN pip install -r requirements.lock
 COPY pyproject.toml README.md ./
 COPY osmia ./osmia
-RUN pip install ".[web]"
+RUN pip install --no-deps .
 COPY demo ./demo
 
 # Bake the demo database. If demo/llm_cache.sqlite was recorded with a real LLM,

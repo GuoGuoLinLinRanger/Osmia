@@ -184,8 +184,14 @@ def _auto_close_trades(con: duckdb.DuckDBPyConnection,
                        current_z_scores: dict[str, float] | None = None,
                        fg_value: int = 50,
                        etf_flow_m: float | None = None,
-                       fg_synthetic: int | None = None) -> int:
+                       fg_synthetic: int | None = None,
+                       exit_spec=None) -> int:
     """
+    exit_spec: a promoted research StrategySpec. When given, exits follow exactly
+    what research tested (stop_loss_pct, z_exit, max_hold_hours; no early
+    profit-take); otherwise the default F&G-adaptive exits below apply. The news
+    veto applies either way (a live-only safety layer).
+
     Auto-close open fantasy trades on four conditions:
     1. Mean reversion: P&L >= 1.5x break-even cost
     2. Z crossback: current Z-score > buffett_exit_threshold(fg_value, etf_flow_m, fg_synthetic)
@@ -205,6 +211,10 @@ def _auto_close_trades(con: duckdb.DuckDBPyConnection,
     now             = datetime.now(timezone.utc)
     z_thresh        = buffett_exit_threshold(fg_value, etf_flow_m, fg_synthetic)
     sl_thresh       = stop_loss_threshold(fg_value)
+    max_hold        = MAX_HOLD_HOURS
+    if exit_spec is not None:
+        z_thresh, sl_thresh = exit_spec.z_exit, exit_spec.stop_loss_pct
+        max_hold = exit_spec.max_hold_hours
 
     for _, t in open_trades.iterrows():
         cur_px  = asset_price(prices, t['buy_asset'], t['buy_price_usd'])
@@ -224,8 +234,8 @@ def _auto_close_trades(con: duckdb.DuckDBPyConnection,
             reason  = "stop_loss"
             is_stop = True
 
-        # 1. Mean reversion
-        elif pnl_pct >= be_pct * 1.5:
+        # 1. Mean reversion profit-take (default exits only)
+        elif exit_spec is None and pnl_pct >= be_pct * 1.5:
             reason = "reverted"
 
         # 2. Z crossback — dynamic Buffett threshold
@@ -237,8 +247,8 @@ def _auto_close_trades(con: duckdb.DuckDBPyConnection,
         #    z hasn't crossed threshold (elif would skip it in that case)
         if reason is None and t['timestamp']:
             age_hours = (now - t['timestamp'].to_pydatetime()).total_seconds() / 3600
-            if age_hours > MAX_HOLD_HOURS:
-                reason = f"expired_{MAX_HOLD_HOURS}h"
+            if age_hours > max_hold:
+                reason = f"expired_{max_hold:g}h"
 
         # 4. News veto
         if reason is None:

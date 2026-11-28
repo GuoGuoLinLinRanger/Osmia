@@ -4,6 +4,10 @@ Trades opened on the same day share market conditions, so they are not
 independent. Confidence intervals therefore use a *day-block bootstrap*:
 resample whole days of trades with replacement, not individual trades. This
 gives wider (more honest) intervals than a naive per-trade bootstrap.
+
+Many hypotheses are tested, often on the same holdout. Verdicts therefore use
+Benjamini-Hochberg q-values (bh_adjust) over that whole family, which caps the
+expected share of false "accepted" verdicts at FDR_ALPHA.
 """
 from __future__ import annotations
 
@@ -54,20 +58,33 @@ def summarize(trades: list[dict], seed: int = 0, n_boot: int = N_BOOT) -> dict:
 
 def compare(strategy: list[dict], baseline: list[dict], seed: int = 0,
             n_boot: int = N_BOOT) -> dict:
-    """Difference in mean net return per trade (strategy - baseline) with a
-    95% CI from independent day-block bootstraps of each side."""
+    """Difference in mean net return per trade (strategy - baseline): a 95% CI
+    and a one-sided p-value (H0: the strategy is no better than the baseline),
+    both from independent day-block bootstraps of each side."""
     a, b = _by_day(strategy), _by_day(baseline)
     if len(a) < 2 or len(b) < 2:
-        return {'diff_pct': None, 'ci_low': None, 'ci_high': None}
+        return {'diff_pct': None, 'ci_low': None, 'ci_high': None, 'p_value': None}
     rng = np.random.default_rng(seed)
-    da = _boot_means(a, rng, n_boot)
-    db = _boot_means(b, rng, n_boot)
-    diff = da - db
+    diff = _boot_means(a, rng, n_boot) - _boot_means(b, rng, n_boot)
     ma = np.mean([t['ret_pct'] for t in strategy])
     mb = np.mean([t['ret_pct'] for t in baseline])
     lo, hi = np.percentile(diff, [2.5, 97.5])
+    p = (np.sum(diff <= 0) + 1) / (n_boot + 1)
     return {'diff_pct': round(float(ma - mb), 4), 'ci_low': round(float(lo), 4),
-            'ci_high': round(float(hi), 4)}
+            'ci_high': round(float(hi), 4), 'p_value': round(float(p), 5)}
+
+
+def bh_adjust(pvals: list[float]) -> list[float]:
+    """Benjamini-Hochberg q-values (false discovery rate), same order as input."""
+    m = len(pvals)
+    if m == 0:
+        return []
+    order = np.argsort(pvals)
+    ranked = np.array(pvals, dtype=float)[order] * m / np.arange(1, m + 1)
+    q = np.minimum.accumulate(ranked[::-1])[::-1].clip(max=1.0)
+    out = np.empty(m)
+    out[order] = q
+    return [round(float(x), 5) for x in out]
 
 
 def equity_curve(trades: list[dict]) -> list[dict]:
@@ -79,15 +96,22 @@ def equity_curve(trades: list[dict]) -> list[dict]:
     return pts
 
 
-def verdict(holdout: dict, vs_random: dict, min_trades: int, min_days: int = 3) -> str:
+FDR_ALPHA = 0.05
+
+
+def verdict(holdout: dict, vs_random: dict, min_trades: int, q_value: float | None = None,
+            min_days: int = 3, alpha: float = FDR_ALPHA) -> str:
     """Pre-registered decision rule.
-    accepted     enough trades/days AND the 95% CI of (strategy - random) is above 0
-                 AND the strategy's own mean net return is positive
-    rejected     enough data AND that CI's upper bound is <= 0
-    inconclusive anything else (too few trades, or the CI straddles 0)"""
+    accepted     enough trades and days, positive mean net return, and the
+                 false-discovery-adjusted q-value of "beats random" <= alpha
+                 (q is computed over every hypothesis tested on an overlapping
+                 holdout, so re-using a holdout makes acceptance harder)
+    rejected     enough data and the 95% CI of (strategy - random) is <= 0
+    inconclusive anything else: too little data, or not significant after FDR"""
     if holdout['n'] < min_trades or holdout['days'] < min_days or vs_random['ci_low'] is None:
         return 'inconclusive'
-    if vs_random['ci_low'] > 0 and (holdout['mean_pct'] or 0) > 0:
+    q = q_value if q_value is not None else vs_random.get('p_value')
+    if q is not None and q <= alpha and (holdout['mean_pct'] or 0) > 0:
         return 'accepted'
     if vs_random['ci_high'] <= 0:
         return 'rejected'

@@ -7,7 +7,6 @@ from . import __version__
 from .agent import analyze_fiat, analyze_pairs
 from .config import ASSETS, MIN_POSITION_USD, MIN_PROFIT_USD, UNLOCK_ASSETS
 from .learning import run_report, score_outcomes, status
-from .mining import inject_mine_proceeds, scrape_unmineable
 from .notify import discord_daily_pnl
 from .portfolio import run_settle_dust, show_portfolio
 from .sources.market import backfill, ingest
@@ -41,9 +40,6 @@ def main(argv: list[str] | None = None) -> None:
     grp.add_argument('--status',         action='store_true')
     grp.add_argument('--scrape-news',    action='store_true')
     grp.add_argument('--scrape-unlocks', action='store_true')
-    grp.add_argument('--mine-proceeds',  action='store_true')
-    grp.add_argument('--mine-auto',      action='store_true',
-                     help='Auto-scrape unMineable API for new payments and inject')
     grp.add_argument('--fetch-fg',       action='store_true',
                      help='Fetch all 4 F&G cohorts and store to macro_cache + fg_history')
     grp.add_argument('--settle-dust',    action='store_true',
@@ -78,7 +74,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--min-profit',   type=float, default=None,
                         metavar='USD',
                         help=f'Skip trade if predicted profit < this (default: {MIN_PROFIT_USD})')
-    parser.add_argument('--mine-value',   type=float, default=10.0)
     parser.add_argument('--set-weights',  type=str,   default=None,
                         metavar='retail=0.25,institutional=0.30,onchain=0.25,trader=0.20',
                         help='Set cohort weights (must sum to 1.0)')
@@ -183,10 +178,6 @@ def main(argv: list[str] | None = None) -> None:
         rows = fetch_all_news(ASSETS)
         con  = get_conn()
         print(f"  Stored {store_asset_news(con, rows)} news rows for {len(ASSETS)} assets.")
-    elif args.mine_proceeds: inject_mine_proceeds(con, args.mine_value)
-    elif args.mine_auto:
-        print(f"[{datetime.now():%H:%M:%S}] Auto-scraping unMineable payments …")
-        scrape_unmineable(con)
     elif args.scrape_unlocks:
         print(f"[{datetime.now():%H:%M:%S}] Scraping token unlocks …")
         con.close()

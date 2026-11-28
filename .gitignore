@@ -29,3 +29,6 @@ venv/
 # LLM response cache (a curated demo cache lives in demo/)
 llm_cache.sqlite
 .demo-home/
+
+# Your own paper-ledger holdings (copy examples/balances.example.json)
+/balances.json

@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 import requests
 
 from ..config import (
-    CMC_API_KEY, CMC_FNG_URL, COINGECKO_GLOBAL_URL, CRYPTOQUANT_INFLOW_URL,
+    CMC_API_KEY, CMC_FNG_URL, COINGECKO_GLOBAL_URL,
     DEFAULT_COHORT_WEIGHTS, DIVERGENCE_THRESHOLD, ETF_CACHE_SECONDS,
     FARSIDE_ETF_URL, FG_COHORT_CACHE_SECS, FG_TRADER_LOOKBACK_MINS, FNG_URL,
-    MEMPOOL_FEES_URL, MEMPOOL_HASHRATE_URL, USER_AGENT,
+    MEMPOOL_HASHRATE_URL, USER_AGENT,
 )
 from ..core import (
     calculate_synthetic_fg, etf_flow_to_fg, fg_classification, onchain_to_fg,
@@ -213,44 +213,16 @@ def fetch_fg_institutional(con) -> tuple[int, float | None]:
 
 def fetch_fg_onchain() -> int:
     """
-    Fetch on-chain signals (CryptoQuant + mempool.space) and compute 0-100 F&G.
+    On-chain cohort: the hash-ribbon miner-capitulation signal (mempool.space).
     All sources degrade independently. Returns 50 (neutral) if all fail.
     """
     exchange_inflow_norm = 0.0   # neutral baseline
     whale_activity       = 0.5   # neutral baseline
     miner_capitulation   = False
 
-    # 1. CryptoQuant exchange inflows (free tier may need API key; degrades gracefully)
-    try:
-        r = requests.get(CRYPTOQUANT_INFLOW_URL, timeout=12,
-                         headers={'User-Agent': USER_AGENT})
-        if r.status_code == 200:
-            data = r.json()
-            inflow = None
-            if isinstance(data.get('data'), list) and data['data']:
-                item = data['data'][0]
-                for field in ('inflow_total', 'value', 'inflow'):
-                    inflow = item.get(field)
-                    if inflow is not None:
-                        break
-            if inflow is not None:
-                # Normalize: typical 5k-50k BTC/day; > 30k = high selling pressure
-                exchange_inflow_norm = min(1.0, max(0.0, (float(inflow) - 5000) / 25000))
-    except Exception as e:
-        print(f"  [fg-onchain] CryptoQuant inflow failed: {e}", file=sys.stderr)
-
-    # 2. Mempool.space block fees as whale/congestion proxy
-    try:
-        r = requests.get(MEMPOOL_FEES_URL, timeout=12,
-                         headers={'User-Agent': USER_AGENT})
-        if r.status_code == 200:
-            data = r.json()
-            if isinstance(data, list) and data:
-                row = data[0]
-                avg_fee = float(row.get('avgFee_50') or row.get('medianFee') or 10)
-                whale_activity = min(1.0, max(0.0, avg_fee / 100))
-    except Exception as e:
-        print(f"  [fg-onchain] Mempool fees failed: {e}", file=sys.stderr)
+    # Exchange inflows (CryptoQuant needs a paid key) and mempool fees (the API
+    # does not return the fields this used to read) were constant inputs and
+    # are no longer fetched; they stay at their neutral values.
 
     # 3. Hashrate hash-ribbon (30d < 60d MA → miner capitulation)
     try:

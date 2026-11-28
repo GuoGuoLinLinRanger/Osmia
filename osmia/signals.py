@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 from .config import (
-    FNG_FEAR, FNG_GREED, MEME_ASSETS, MIN_PAIR_SAMPLES, RECENT_PAIR_SAMPLES,
+    FNG_FEAR, FNG_GREED, MEME_ASSETS, MIN_PAIR_SAMPLES,
     TOP_N_LLM, TOP_N_RAW, TREND_SLOPE_THRESHOLD, ZSCORE_BUY_THRESH,
     ZSCORE_BUY_THRESH_HEIGHTENED, Z_SCORE_CLAMP,
 )
@@ -77,26 +77,21 @@ def get_pair_trend_slopes(con, pairs: list[str]) -> dict[str, float]:
         result[pair] = round(slope / median if median != 0 else 0.0, 6)
     return result
 
-def _pair_price_matrix(con) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """(latest per-asset row indexed by asset_id, wide [minute x asset] price matrix)."""
+def _pair_price_matrix(con, window_hours: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(latest per-asset row indexed by asset_id, wide [minute x asset] price
+    matrix covering the trailing `window_hours`)."""
     latest = con.execute("""
-        SELECT asset_id, price_usd, vwap_ratio, volume_z, spread_pct
+        SELECT asset_id, price_usd, vwap_ratio, volume_z, spread_pct, timestamp
         FROM market_history
         WHERE timestamp = (SELECT MAX(timestamp) FROM market_history)
     """).df().set_index('asset_id')
     if latest.empty:
         return latest, pd.DataFrame()
-    cutoff = con.execute("""
-        SELECT MIN(ts) FROM (
-            SELECT DISTINCT DATE_TRUNC('minute', timestamp) AS ts
-            FROM market_history
-            ORDER BY ts DESC LIMIT 2000
-        )
-    """).fetchone()[0]
+    cutoff = pd.Timestamp(latest['timestamp'].iloc[0]) - pd.Timedelta(hours=window_hours)
     long = con.execute("""
         SELECT DATE_TRUNC('minute', timestamp) AS ts, asset_id, price_usd
         FROM market_history
-        WHERE timestamp >= ?
+        WHERE timestamp >= ? AND price_usd > 0
     """, [cutoff]).df()
     if long.empty:
         return latest, pd.DataFrame()
@@ -105,125 +100,118 @@ def _pair_price_matrix(con) -> tuple[pd.DataFrame, pd.DataFrame]:
                              values='price_usd', aggfunc='last'))
     return latest, wide
 
-def get_pair_zscores(con, pairs: list[str]) -> dict[str, float]:
-    """Current clamped robust z-score for each directional 'BASE/QUOTE' pair that
-    has enough history. Used for exits, where the pair is usually no longer a
-    candidate (its z has already recovered above the entry threshold)."""
+
+def pair_signal(log_ratio: pd.Series, current: float, recent_hours: float) -> tuple[float, float, int]:
+    """THE signal, shared with research/replay.py (and checked against it by a test):
+    robust z-score (median / 1.4826*MAD) of log(BASE/QUOTE) over the trailing
+    window, and the same over only the last `recent_hours` (a dislocation must
+    still hold there, or it is a slow trend rather than something to revert).
+    Returns (z, z_recent, n_samples); z is clamped to +-Z_SCORE_CLAMP."""
+    vals = log_ratio.dropna()
+    if len(vals) < MIN_PAIR_SAMPLES:
+        return float('nan'), float('nan'), len(vals)
+    recent = vals[vals.index >= vals.index[-1] - pd.Timedelta(hours=recent_hours)]
+    z = mad_zscore(vals.to_numpy(), current)
+    z_recent = mad_zscore(recent.to_numpy(), current) if len(recent) >= 3 else z
+    return max(-Z_SCORE_CLAMP, min(Z_SCORE_CLAMP, z)), z_recent, len(vals)
+
+
+def _log_ratio(wide: pd.DataFrame, base: str, quote: str) -> pd.Series:
+    return np.log(wide[base] / wide[quote]).replace([np.inf, -np.inf], np.nan)
+
+
+def get_pair_zscores(con, pairs: list[str], spec=None) -> dict[str, float]:
+    """Current z for each directional 'BASE/QUOTE' pair (exits need the live z of
+    pairs that are no longer candidates)."""
+    from .research.replay import StrategySpec
+    spec = spec or StrategySpec()
     if not pairs:
         return {}
-    latest, wide = _pair_price_matrix(con)
+    latest, wide = _pair_price_matrix(con, spec.window_hours)
     out = {}
     for p in set(pairs):
         if '/' not in p:
             continue
         base, quote = p.split('/', 1)
         if (base not in wide.columns or quote not in wide.columns
-                or base not in latest.index or quote not in latest.index):
+                or base not in latest.index or quote not in latest.index
+                or not latest.loc[quote, 'price_usd']):
             continue
-        quote_px = latest.loc[quote, 'price_usd']
-        if not quote_px:
-            continue
-        ratios = (wide[base] / wide[quote]).replace(
-            [np.inf, -np.inf], np.nan).dropna().values
-        if len(ratios) < MIN_PAIR_SAMPLES:
-            continue
-        z = mad_zscore(ratios, latest.loc[base, 'price_usd'] / quote_px)
-        out[p] = round(max(-Z_SCORE_CLAMP, min(Z_SCORE_CLAMP, z)), 3)
+        cur = float(np.log(latest.loc[base, 'price_usd'] / latest.loc[quote, 'price_usd']))
+        z, _, n = pair_signal(_log_ratio(wide, base, quote), cur, spec.recent_hours)
+        if n >= MIN_PAIR_SAMPLES:
+            out[p] = round(z, 3)
     return out
 
+
+def _btc_24h_log_return(con) -> float | None:
+    row = con.execute("""
+        WITH b AS (SELECT timestamp, price_usd FROM market_history WHERE asset_id = 'BTC'
+                   AND price_usd > 0)
+        SELECT (SELECT price_usd FROM b ORDER BY timestamp DESC LIMIT 1),
+               (SELECT price_usd FROM b WHERE timestamp <= (SELECT MAX(timestamp) FROM b)
+                    - INTERVAL 24 HOURS ORDER BY timestamp DESC LIMIT 1)
+    """).fetchone()
+    if not row or not row[0] or not row[1]:
+        return None
+    return float(np.log(row[0] / row[1]))
+
+
 def get_raw_anomalies(con: duckdb.DuckDBPyConnection,
-                      relaxed_assets: set[str] | None = None) -> pd.DataFrame:
+                      relaxed_assets: set[str] | None = None,
+                      spec=None) -> pd.DataFrame:
+    """Dislocated pairs right now, using the active research spec's entry rule
+    (default spec when nothing has been promoted). Same definition as replay."""
+    from .research.replay import MAJOR_QUOTES, StrategySpec
+    spec = spec or StrategySpec()
     relaxed_assets = relaxed_assets or set()
-    latest = con.execute("""
-        SELECT asset_id, price_usd, vwap_ratio, volume_z, spread_pct
-        FROM market_history
-        WHERE timestamp = (SELECT MAX(timestamp) FROM market_history)
-    """).df().set_index('asset_id')
-
-    if latest.empty:
+    latest, wide = _pair_price_matrix(con, spec.window_hours)
+    if latest.empty or wide.empty:
         return pd.DataFrame()
-
-    assets = latest.index.tolist()
-
-    # Pull recent minute-level prices for all assets in ONE query, then build a
-    # wide [minute x asset] price matrix and compute every pair ratio in pandas.
-    # Replaces the old 14x14 per-pair self-join (182 queries) which joined
-    # market_history to itself on DATE_TRUNC('minute', ...) — a non-sargable key
-    # that forced full-table scans and ran for minutes once the table grew.
-    # Rows are already minute-truncated on insert, so DATE_TRUNC here is a no-op
-    # safety net for any legacy sub-minute rows.
-    cutoff = con.execute("""
-        SELECT MIN(ts) FROM (
-            SELECT DISTINCT DATE_TRUNC('minute', timestamp) AS ts
-            FROM market_history
-            ORDER BY ts DESC LIMIT 2000
-        )
-    """).fetchone()[0]
-    long = con.execute("""
-        SELECT DATE_TRUNC('minute', timestamp) AS ts, asset_id, price_usd
-        FROM market_history
-        WHERE timestamp >= ?
-    """, [cutoff]).df()
-    if long.empty:
-        return pd.DataFrame()
-
-    wide = (long.sort_values('ts')
-                .pivot_table(index='ts', columns='asset_id',
-                             values='price_usd', aggfunc='last'))
+    if spec.btc_regime != 'any':
+        r = _btc_24h_log_return(con)
+        if r is None or (spec.btc_regime == 'up') != (r > 0):
+            return pd.DataFrame()
 
     rows = []
+    assets = latest.index.tolist()
     for base in assets:
         if base not in wide.columns:
             continue
-        base_px     = latest.loc[base, 'price_usd']
-        base_series = wide[base]
+        base_px = latest.loc[base, 'price_usd']
         for quote in assets:
             if base == quote or quote not in wide.columns:
                 continue
+            if spec.quotes == 'majors' and quote not in MAJOR_QUOTES:
+                continue
             quote_px = latest.loc[quote, 'price_usd']
-            if not quote_px or quote_px == 0:
+            if not quote_px or not base_px:
                 continue
-            current_ratio = base_px / quote_px
-            ratios = (base_series / wide[quote]).replace(
-                [np.inf, -np.inf], np.nan).dropna().values
-            if len(ratios) < MIN_PAIR_SAMPLES:
+            # Heightened mode: relax the threshold for pairs touching an asset with
+            # an imminent token unlock so smaller pre-unlock dislocations surface.
+            thresh = (min(spec.z_entry + 0.5, ZSCORE_BUY_THRESH_HEIGHTENED)
+                      if (base in relaxed_assets or quote in relaxed_assets) else spec.z_entry)
+            lr = _log_ratio(wide, base, quote)
+            z, z_recent, n = pair_signal(lr, float(np.log(base_px / quote_px)), spec.recent_hours)
+            if n < MIN_PAIR_SAMPLES or z >= thresh or z_recent >= thresh:
                 continue
-            # Heightened mode: relax the dump threshold for pairs touching an asset
-            # with an imminent unlock so smaller pre-unlock dislocations still surface.
-            thresh = (ZSCORE_BUY_THRESH_HEIGHTENED
-                      if (base in relaxed_assets or quote in relaxed_assets)
-                      else ZSCORE_BUY_THRESH)
-            z = mad_zscore(ratios, current_ratio)
-            if z >= thresh:
-                continue
-            # Stale-median guard: a long window whose median lags a slow grind
-            # (e.g. ADA bleeding vs the field for days) manufactures z=-20+ that is
-            # a *trend*, not a live reversion spring. Require the deviation to still
-            # be anomalous on a short recent window; if it has settled at a new
-            # level there is nothing left to revert to — skip it.
-            z_recent = mad_zscore(ratios[-RECENT_PAIR_SAMPLES:], current_ratio)
-            if z_recent >= thresh:
-                continue
-            # Clamp the runaway so rank/confidence/sizing use an honest magnitude
-            # instead of the stale-median artifact that pins one pair at 10/10.
-            z = max(z, -Z_SCORE_CLAMP)
-            med_ratio = float(np.median(ratios))
             rows.append({
                 'pair':         f"{base}/{quote}",
                 'base_asset':   base,
                 'quote_asset':  quote,
-                'ratio':        round(current_ratio, 6),
-                'mean_ratio':   round(med_ratio, 6),
+                'ratio':        round(base_px / quote_px, 6),
+                'mean_ratio':   round(float(np.exp(lr.median())), 6),
                 'z_score':      round(z, 3),
                 'vwap_ratio':   latest.loc[base, 'vwap_ratio'],
                 'volume_z':     latest.loc[base, 'volume_z'],
                 'spread_pct':   latest.loc[base, 'spread_pct'],
-                'sample_count': len(ratios),
+                'sample_count': n,
             })
 
     if not rows:
         return pd.DataFrame()
     return pd.DataFrame(rows).sort_values('z_score').head(TOP_N_RAW).reset_index(drop=True)
+
 
 def get_pair_persistence(con, pairs):
     if not pairs: return {}
@@ -247,9 +235,9 @@ def get_prev_z_scores(con, pairs):
     return dict(zip(df['top_pair'], df['z_score'])) if not df.empty else {}
 
 def build_candidates(con, fng_adj=0.0,
-                     relaxed_assets: set[str] | None = None
+                     relaxed_assets: set[str] | None = None, spec=None
                      ) -> tuple[pd.DataFrame, str | None, str | None]:
-    raw = get_raw_anomalies(con, relaxed_assets)
+    raw = get_raw_anomalies(con, relaxed_assets, spec)
     if raw.empty:
         return raw, None, None
 
