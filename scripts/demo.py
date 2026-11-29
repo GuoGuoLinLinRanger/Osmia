@@ -65,7 +65,6 @@ from osmia import agent, config  # noqa: E402
 from osmia.cli import _utf8_console, main as osmia  # noqa: E402
 from osmia.core import set_clock  # noqa: E402
 from osmia.research.data import import_price_csv, load_price_matrix  # noqa: E402
-from osmia.research.loop import run_research_cycle  # noqa: E402
 from osmia.research.promotion import get_active  # noqa: E402
 from osmia.research.replay import StrategySpec, get_panel  # noqa: E402
 from osmia.signals import get_pair_zscores, get_raw_anomalies  # noqa: E402
@@ -85,7 +84,7 @@ def stage(n: int, title: str, say: str) -> None:
     print('\n' + '=' * W)
     print(f' STAGE {n} — {title}')
     print('=' * W)
-    print(textwrap.fill(say, W, initial_indent='  SAY: ', subsequent_indent='       '))
+    print(textwrap.fill(say, W, initial_indent='  ', subsequent_indent='  '))
     print('-' * W)
 
 
@@ -107,25 +106,24 @@ def last_prompt(marker: str):
 
 t0 = time.time()
 
-# ── 1. data ──────────────────────────────────────────────────────────────────
-stage(1, 'DATA', 'Osmia stores market data in one DuckDB file. For the demo we load 21 days of '
-      'real, public 5-minute prices for 14 coins (the same format live ingestion writes).')
+# ── preparation: all slow work happens here, before stage 1 ────────────────
+print('\n  Preparing the demo (about 30 seconds)...', flush=True)
 use_db(RESEARCH_DB)
 con = duckdb.connect(RESEARCH_DB)
 init_db(con)
 n = import_price_csv(con, DEMO_PRICES)
 info = con.execute("SELECT MIN(timestamp), MAX(timestamp), COUNT(DISTINCT asset_id) FROM market_history").fetchone()
-print(f"  loaded {n:,} rows · {info[2]} assets · {info[0]:%Y-%m-%d} → {info[1]:%Y-%m-%d}")
 prices = load_price_matrix(con, bar_minutes=5)
+alldf = con.execute("SELECT timestamp, asset_id, price_usd FROM market_history ORDER BY timestamp").df()
 con.close()
-print('  last prices:')
-show(prices[['BTC', 'ETH', 'SOL', 'DOGE']].tail(3).reset_index().round(4), 3)
 
-# ── 2. signal ────────────────────────────────────────────────────────────────
-stage(2, 'SIGNAL', 'For every pair BASE/QUOTE we compute a robust z-score of log(BASE/QUOTE) '
-      'over the last 24h (median and MAD, so spikes cannot fake a signal), and require it to '
-      'hold over the last 2h too. We rewind the clock to the biggest dislocation in the last '
-      'week, chosen by z-score alone, without looking at what happened next.')
+# the research cycles run in the background while stages 1-4 are presented
+import subprocess  # noqa: E402
+research_log = HOME / 'research.log'
+research_proc = subprocess.Popen(
+    [sys.executable, str(ROOT / 'scripts' / '_demo_research.py'), '1' if args.fast else '2'],
+    stdout=open(research_log, 'w', encoding='utf-8'), stderr=subprocess.STDOUT, env=os.environ.copy())
+
 spec = StrategySpec(step_minutes=5)
 panel = get_panel(prices, spec)
 start = len(panel.steps) - 7 * 288
@@ -137,30 +135,42 @@ for i in range(max(0, start), len(panel.steps) - 1):
             best = (z, i, j)
 _, bi, bj = best
 T = panel.step_time(bi)
-print(f"  clock rewound to {T:%Y-%m-%d %H:%M} UTC; biggest dislocation then: "
-      f"{panel.pairs[bj][0]}/{panel.pairs[bj][1]}  z = {panel.z[bi, bj]:+.2f}")
-
+hist = alldf[alldf['timestamp'] <= T]
+future = alldf[alldf['timestamp'] > T]
 use_db(TRADING_DB)
-src = duckdb.connect(RESEARCH_DB, read_only=True)
-hist = src.execute("SELECT timestamp, asset_id, price_usd FROM market_history WHERE timestamp <= ?", [T]).df()
-future = src.execute("SELECT timestamp, asset_id, price_usd FROM market_history WHERE timestamp > ? "
-                     "ORDER BY timestamp", [T]).df()
-src.close()
 con = duckdb.connect(TRADING_DB)
 init_db(con)
 con.execute("INSERT INTO market_history (timestamp, asset_id, price_usd) SELECT * FROM hist")
 cands = get_raw_anomalies(con)
-print('  dislocated pairs right now (z below -2 on both windows):')
-show(cands[['pair', 'z_score', 'ratio', 'mean_ratio', 'sample_count']], 5)
 pair = cands.iloc[0]['pair']
 live_z = get_pair_zscores(con, [pair])[pair]
-print(f"\n  one definition: live z for {pair} = {live_z:+.3f}, research replay z = "
-      f"{panel.z[bi, panel.pairs.index(tuple(pair.split('/')))]:+.3f}")
 last_px = {a: float(p) for a, p in con.execute(
     "SELECT asset_id, price_usd FROM market_history WHERE timestamp = ?", [T]).fetchall()}
 con.close()
 (HOME / 'trading' / 'balances.json').write_text(json.dumps(
     {'USDT': 2000.0, **{a: round(1000.0 / p, 8) for a, p in last_px.items() if p}}))
+print('  Ready.' + ('  Press Enter to begin.' if args.pause else ''), flush=True)
+if args.pause:
+    input()
+
+# ── 1. data ──────────────────────────────────────────────────────────────────
+stage(1, 'DATA', 'Osmia stores market data in one DuckDB file. For the demo we load 21 days of '
+      'real, public 5-minute prices for 14 coins (the same format live ingestion writes).')
+print(f"  loaded {n:,} rows · {info[2]} assets · {info[0]:%Y-%m-%d} → {info[1]:%Y-%m-%d}")
+print('  last prices:')
+show(prices[['BTC', 'ETH', 'SOL', 'DOGE']].tail(3).reset_index().round(4), 3)
+
+# ── 2. signal ────────────────────────────────────────────────────────────────
+stage(2, 'SIGNAL', 'For every pair BASE/QUOTE we compute a robust z-score of log(BASE/QUOTE) '
+      'over the last 24h (median and MAD, so spikes cannot fake a signal), and require it to '
+      'hold over the last 2h too. We rewind the clock to the biggest dislocation in the last '
+      'week, chosen by z-score alone, without looking at what happened next.')
+print(f"  clock rewound to {T:%Y-%m-%d %H:%M} UTC; biggest dislocation then: "
+      f"{panel.pairs[bj][0]}/{panel.pairs[bj][1]}  z = {panel.z[bi, bj]:+.2f}")
+print('  dislocated pairs right now (z below -2 on both windows):')
+show(cands[['pair', 'z_score', 'ratio', 'mean_ratio', 'sample_count']], 5)
+print(f"\n  one definition: live z for {pair} = {live_z:+.3f}, research replay z = "
+      f"{panel.z[bi, panel.pairs.index(tuple(pair.split('/')))]:+.3f}")
 print('  paper ledger seeded with ~$1,000 of each coin (paper money).')
 
 # ── 3. trading ───────────────────────────────────────────────────────────────
@@ -224,16 +234,10 @@ stage(5, 'RESEARCH LOOP', 'Now the part that makes it a research system. History
       'replayed on the holdout against random pairs held over the same entry and exit times. '
       'Verdicts use false-discovery-adjusted q-values.')
 use_db(RESEARCH_DB)
-r1 = run_research_cycle(n_hypotheses=3)
-p, r = last_prompt('research lead of an autonomous')
-if p:
-    print('\n  --- the LLM\'s proposals (raw) ---')
-    print(textwrap.indent(r.strip('`json\n')[:900], '  '))
-if not args.fast:
-    print("\n  A second cycle on the SAME data: it must propose new ideas, and the FDR family grows,"
-          " so the bar rises:")
-    r2 = run_research_cycle(n_hypotheses=3)
-    print(f"  FDR family: {r1['family_size']} -> {r2['family_size']}")
+if research_proc.poll() is None:
+    print('  (finishing the research cycles...)', flush=True)
+research_proc.wait()
+print(research_log.read_text(encoding='utf-8').rstrip())
 
 # ── 6. promotion ─────────────────────────────────────────────────────────────
 stage(6, 'PROMOTION', 'An accepted hypothesis would become the live strategy: the trading loop '
