@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
+from .. import config
 from ..llm import LLMError, chat, ping_llm
 from ..store import get_conn
 from . import stats
@@ -288,6 +289,7 @@ def run_research_cycle(n_hypotheses: int = 3, holdout_frac: float = 0.3,
     active = update_active_strategy(con)
     entry = write_entry(con, run, rows, use_llm=llm_ok)
     summary = {'proposer': proposer, 'journal_author': entry['author'],
+               'llm_model': config.LLM_MODEL if llm_ok else None,
                'accepted': [r['name'] for r in rows if r['verdict'] == 'accepted' and r['author'] != 'baseline'],
                'retired': [h for h, _ in retired], 'basket_holdout_pct': basket,
                'family_size': run['family_size'], 'holdout_reuse': run['holdout_reuse'],

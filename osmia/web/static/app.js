@@ -78,7 +78,7 @@ async function overview() {
     if (!lr) { $('#latestRun').innerHTML = '<div class="empty">No research cycle yet.</div>'; }
     else {
       const s = lr.summary || {};
-      const prop = s.proposer === 'llm' ? `LLM (${esc(o.llm.model)})` : 'heuristic (no LLM in this run)';
+      const prop = s.proposer === 'llm' ? `LLM (${esc(s.llm_model || o.llm.model)})` : 'heuristic (no LLM in this run)';
       $('#latestRun').innerHTML = `<dl class="kv">
         <dt>Run</dt><dd>${esc(lr.run_id)}</dd>
         <dt>Train</dt><dd>${day(lr.data_start)} → ${day(lr.holdout_start)}</dd>
