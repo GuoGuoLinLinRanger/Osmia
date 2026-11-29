@@ -17,10 +17,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OSMIA_DEMO_PRICES=/app/demo/prices_5m.csv.gz
 
 WORKDIR /app
-# Pinned dependencies first (requirements.lock, from pip-compile) so builds
+# Pinned dependencies first (requirements.lock: Linux/py3.12 wheels, see its header) so builds
 # are reproducible and the layer caches; then the package itself.
 COPY requirements.lock ./
-RUN pip install -r requirements.lock
+RUN pip install --only-binary=:all: -r requirements.lock
 COPY pyproject.toml README.md ./
 COPY osmia ./osmia
 RUN pip install --no-deps .
