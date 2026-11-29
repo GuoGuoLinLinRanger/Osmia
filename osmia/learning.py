@@ -1,12 +1,12 @@
 """Learning loop: outcome scoring, reputation-fed reports, LLM insights."""
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import duckdb
 
 from . import config
 from .config import DIVERGENCE_THRESHOLD, OUTCOME_WINDOW_HOURS, V08_EPOCH
-from .core import asset_price, sanitize_insight, trade_pnl
+from .core import asset_price, sanitize_insight, trade_pnl, utcnow
 from .llm import ask_insights, ask_report, ping_llm
 from .notify import discord_send
 from .signals import get_pair_reputations
@@ -23,8 +23,8 @@ def score_outcomes(con: duckdb.DuckDBPyConnection,
         FROM llm_verdicts
         WHERE action = 'accumulate'
           AND outcome_pct IS NULL
-          AND timestamp <= NOW() - INTERVAL {OUTCOME_WINDOW_HOURS} HOURS
-    """).df()
+          AND timestamp <= ?
+    """, [utcnow() - timedelta(hours=OUTCOME_WINDOW_HOURS)]).df()
 
     if pending.empty:
         print(f"  No pending outcomes (need {OUTCOME_WINDOW_HOURS}h after signal).")
@@ -255,7 +255,7 @@ def apply_report_insights(insights: list[dict], pair: str,
 
 def _store_report_insights(con: duckdb.DuckDBPyConnection, insights_raw: list[dict]) -> int:
     """Persist a list of parsed insights dicts, each with pair/signal/magnitude/reason."""
-    now      = datetime.now(timezone.utc)
+    now      = utcnow()
     expires  = now + timedelta(hours=6)
     stored   = 0
     for raw in insights_raw if isinstance(insights_raw, list) else []:

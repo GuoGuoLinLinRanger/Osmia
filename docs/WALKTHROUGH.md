@@ -127,7 +127,15 @@ The median/MAD (×1.4826 ≈ σ under normality) resists outliers. Mean/stdev z-
 
 ## Part 3 — Demo it end to end
 
-### A. The public demo (no keys, about 5 minutes)
+### A. Narrated run through every layer (offline, about 2 minutes)
+
+```bash
+python scripts/demo.py --pause --serve
+```
+
+See [DEMO.md](DEMO.md) for the talk track that goes with it.
+
+### B. The public demo (no keys, about 5 minutes)
 
 ```bash
 docker compose up --build        # or: pip install -e ".[web]" && python -m osmia --demo-build && python -m osmia --serve
@@ -141,7 +149,7 @@ Open http://localhost:8000 and walk through it:
 4. **Try a strategy:** move the entry z to −3 and run. Compare "your strategy" with "random pair, same entry & exit times". Point at the warning: this is in-sample exploration, not evidence; only the holdout tests count.
 5. **API:** `/api/docs`. Everything on the page is a read-only JSON endpoint.
 
-### B. The live system (needs an LLM)
+### C. The live system (needs an LLM)
 
 ```bash
 cp .env.example .env
@@ -152,7 +160,7 @@ docker compose exec ollama ollama pull qwen2.5:7b
 
 The worker ingests prices every 5 minutes, runs the pair cycle every 10 (LLM verdict and paper trades), scores outcomes hourly, and researches daily. The dashboard on :8001 reads a snapshot it refreshes every 5 minutes. Signals need about 2 hours of history before the first candidates appear (the 2h confirmation window), and research needs about 2 days.
 
-### C. Without Docker, one cycle at a time
+### D. Without Docker, one cycle at a time
 
 ```bash
 python -m osmia --demo-load demo/prices_5m.csv.gz

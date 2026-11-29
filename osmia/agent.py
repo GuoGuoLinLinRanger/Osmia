@@ -1,6 +1,6 @@
 """Analysis cycles: build prompts, ask the LLM, gate and execute paper trades."""
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 
 import duckdb
 import pandas as pd
@@ -15,7 +15,7 @@ from .config import (
 from .core import (
     _etf_flow_label, _parse_position_review, asset_price, calculate_synthetic_fg,
     conviction_label, fee_breakdown, fg_classification, fng_modifier, pair_id,
-    reputation_label, trade_pnl, trade_route,
+    reputation_label, trade_pnl, trade_route, utcnow,
 )
 from .learning import apply_report_insights, get_active_report_insights
 from .llm import ask_verdict, ping_llm
@@ -129,7 +129,7 @@ def evaluate_open_positions(con: duckdb.DuckDBPyConnection,
 
     btc_dom   = macro.get('btc_dominance')
     force_closed = 0
-    now          = datetime.now(timezone.utc)
+    now          = utcnow()
 
     for _, t in open_trades.iterrows():
         pair      = f"{t['sell_asset']}/{t['buy_asset']}"
@@ -202,7 +202,7 @@ def _log_verdict(con, verdict, confidence, top_row, mode,
                  reputation=None, trend_slope=None,
                  fng_value=None, fng_label=None,
                  liquidity_score=None) -> None:
-    ts       = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    ts       = utcnow().replace(second=0, microsecond=0)
     z_score  = float(top_row['z_score']) if top_row is not None else None
     top_pair = verdict.get('top_pair') or 'none'
     if top_pair == 'none':
@@ -437,10 +437,14 @@ def analyze_pairs(con: duckdb.DuckDBPyConnection,
 
     prices     = get_current_prices(con)
     etf_flow_m = fg_data.get('etf_flow_usd_m') or _get_macro_cache_float(con, 'etf_flow_usd_m')
-    empty_zs   = {}
-    pre_closed = _auto_close_trades(con, prices, empty_zs, fng_val, etf_flow_m, fg_synth, exit_spec)
+    # Exits run every cycle, including quiet ones with no new candidates: open
+    # positions get their live z so a recovered pair closes on z-crossback.
+    open_now = [f"{b}/{s_}" for s_, b in con.execute(
+        "SELECT sell_asset, buy_asset FROM fantasy_trades WHERE status='open' AND mode='pair'").fetchall()]
+    open_zs    = get_pair_zscores(con, open_now, spec)
+    pre_closed = _auto_close_trades(con, prices, open_zs, fng_val, etf_flow_m, fg_synth, exit_spec)
     if pre_closed:
-        print(f"\n  ✅ Auto-closed {pre_closed} trade(s) (expiry/veto) before signal scan")
+        print(f"\n  ✅ Auto-closed {pre_closed} trade(s) before the signal scan")
 
     if candidates.empty:
         print("  No anomalies — market within normal bounds.")

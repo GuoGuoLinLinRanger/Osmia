@@ -104,3 +104,34 @@ def test_promoted_exits_override_default_exits(tv, db_with):
     spec = StrategySpec(z_exit=-1.0)
     assert tv._auto_close_trades(con, prices, {'SOL/BTC': -0.5}, fg_value=50, exit_spec=spec) == 1
     con.close()
+
+
+def test_missing_spread_does_not_poison_costs(tv):
+    """Imported/backfilled history has no spread; costs used to become NaN."""
+    import math
+    for spread in (None, float('nan')):
+        f = tv.fee_breakdown(100.0, 2, spread)
+        assert not math.isnan(f['total_cost']) and f['total_cost'] > f['total_fee'] > 0
+
+
+def test_sim_clock_drives_time_limit_exits(tv, db_with):
+    from datetime import timedelta
+    from osmia.core import set_clock
+    con = db_with(ou_prices(days=1))
+    t0 = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    try:
+        set_clock(t0)
+        trade = tv.execute_fantasy_pair_trade(con, 'BTC', 'SOL', 50000.0, 90.0, 1000.0,
+                                              None, -3.0, 7, {'BTC': 1.0})
+        assert trade['timestamp'] == t0                          # stamped with the clock
+        tv._insert_trade(con, trade)
+        assert tv._pair_on_cooldown(con, 'BTC', 'SOL')
+        prices = {'BTC': 50000.0, 'SOL': 90.0}
+        set_clock(t0 + timedelta(hours=47))
+        assert tv._auto_close_trades(con, prices, {}, fg_value=50) == 0
+        set_clock(t0 + timedelta(hours=49))                       # past MAX_HOLD_HOURS=48
+        assert tv._auto_close_trades(con, prices, {}, fg_value=50) == 1
+        assert con.execute("SELECT close_reason FROM fantasy_trades").fetchone()[0].startswith('expired')
+    finally:
+        set_clock(None)
+        con.close()

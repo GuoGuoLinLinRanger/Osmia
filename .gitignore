@@ -32,3 +32,4 @@ llm_cache.sqlite
 
 # Your own paper-ledger holdings (copy examples/balances.example.json)
 /balances.json
+.demo-run/

@@ -1,7 +1,7 @@
 """Paper-trading ledger: sizing, open/close/settle trades, portfolio views."""
 import json
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import timedelta
 
 import duckdb
 import pandas as pd
@@ -14,7 +14,7 @@ from .config import (
 )
 from .core import (
     _trade_id, asset_price, buffett_exit_threshold, fee_breakdown, pair_id,
-    stop_loss_threshold, trade_pnl, trade_route,
+    stop_loss_threshold, trade_pnl, trade_route, utcnow,
 )
 from .notify import discord_trade_closed
 from .signals import get_pair_reputations
@@ -109,7 +109,7 @@ def macro_confidence_multiplier(fg_synthetic: int, fg_official: int,
     return max(MACRO_MULT_FLOOR, min(MACRO_MULT_CEIL, multiplier))
 
 def _snapshot_balances(con, balances, prices) -> None:
-    ts   = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    ts   = utcnow().replace(second=0, microsecond=0)
     rows = [{'timestamp': ts, 'asset_id': a,
              'qty': q, 'price_usd': prices.get(a, 1.0) if a != 'USDT' else 1.0,
              'value_usd': q * (prices.get(a, 1.0) if a != 'USDT' else 1.0)}
@@ -125,9 +125,9 @@ def _pair_on_cooldown(con, sell_asset: str, buy_asset: str) -> bool:
     result = con.execute(f"""
         SELECT COUNT(*) FROM fantasy_trades
         WHERE canonical_pair_id = ?
-          AND timestamp >= NOW() - INTERVAL {TRADE_COOLDOWN_MINUTES} MINUTES
+          AND timestamp >= ?
           AND status = 'open'
-    """, [cid]).fetchone()
+    """, [cid, utcnow() - timedelta(minutes=TRADE_COOLDOWN_MINUTES)]).fetchone()
     return result[0] > 0
 
 def _pair_at_max_trades(con, sell_asset: str, buy_asset: str) -> bool:
@@ -142,7 +142,7 @@ def _close_trade(con, trade_id: str, cur_px: float,
                  notional: float, buy_qty: float,
                  reason: str, sell_qty: float = 0.0,
                  sell_px_now: float = 1.0) -> tuple[float, float]:
-    ts               = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    ts               = utcnow().replace(second=0, microsecond=0)
     pnl_usd, pnl_pct = trade_pnl(sell_qty, sell_px_now, buy_qty, cur_px, notional)
     con.execute("""
         UPDATE fantasy_trades
@@ -166,7 +166,7 @@ def _snapshot_balances_upsert(con, balances: dict[str, float],
                                prices: dict[str, float]) -> None:
     """Like _snapshot_balances but uses ON CONFLICT DO UPDATE so close-time
     snapshots within the same minute always reflect the latest balance."""
-    ts = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    ts = utcnow().replace(second=0, microsecond=0)
     for a, q in balances.items():
         px  = 1.0 if a == 'USDT' else prices.get(a, 0.0)
         val = q * px
@@ -208,7 +208,7 @@ def _auto_close_trades(con: duckdb.DuckDBPyConnection,
 
     closed          = 0
     _closed_details = []   # v1.2: track for USDT settlement
-    now             = datetime.now(timezone.utc)
+    now             = utcnow()
     z_thresh        = buffett_exit_threshold(fg_value, etf_flow_m, fg_synthetic)
     sl_thresh       = stop_loss_threshold(fg_value)
     max_hold        = MAX_HOLD_HOURS
@@ -321,7 +321,7 @@ def execute_fantasy_pair_trade(con, sell_asset, buy_asset,
     buy_qty  = (notional - fees['total_cost']) / buy_px if buy_px else 0
     balances[sell_asset] = max(0.0, balances.get(sell_asset, 0.0) - sell_qty)
     balances[buy_asset]  = balances.get(buy_asset, 0.0) + buy_qty
-    ts   = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    ts   = utcnow().replace(second=0, microsecond=0)
     pair = f"{sell_asset}/{buy_asset}"
     return {
         'trade_id': _trade_id(ts, pair), 'timestamp': ts,
@@ -346,7 +346,7 @@ def execute_fantasy_fiat_trade(con, buy_asset, buy_px, notional,
     buy_qty = (notional - fees['total_cost']) / buy_px if buy_px else 0
     balances['USDT']    = max(0.0, usdt - notional)
     balances[buy_asset] = balances.get(buy_asset, 0.0) + buy_qty
-    ts   = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    ts   = utcnow().replace(second=0, microsecond=0)
     pair = f"{buy_asset}/USDT"
     return {
         'trade_id': _trade_id(ts, pair), 'timestamp': ts,

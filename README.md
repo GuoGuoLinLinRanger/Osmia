@@ -61,6 +61,8 @@ Or with Docker, where the research database is built into the image:
 docker compose up --build         # http://localhost:8000
 ```
 
+A narrated run through every layer (data → signal → LLM trading → exits → research → promotion), offline with a labelled mock LLM: `python scripts/demo.py`.
+
 The **Try a strategy** tab lets anyone change the strategy's parameters and replay it against the matched random baseline.
 
 | Hypotheses | Try a strategy |
@@ -96,6 +98,8 @@ Dockerfile, docker-compose.yml, fly.toml, requirements.lock
 
 | Doc | Read it for |
 |---|---|
+| [DEMO.md](docs/DEMO.md) | presenting it: setup checklist, 10-minute talk track, backup plan |
+| [CODE_TOUR.md](docs/CODE_TOUR.md) | file-by-file tour with the questions people ask |
 | [WALKTHROUGH.md](docs/WALKTHROUGH.md) | **start here**: how it works in plain words, then technically; how to demo it; how it was built |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | how the pieces fit, and why each design decision was made |
 | [RESEARCH_METHOD.md](docs/RESEARCH_METHOD.md) | exactly how a hypothesis is tested and judged |

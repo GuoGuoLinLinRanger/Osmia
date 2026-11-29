@@ -183,12 +183,35 @@ def conviction_label(confidence: int) -> str:
     if confidence >= 4: return "Moderate"
     return "Low"
 
+ASSUMED_ENTRY_SPREAD_PCT = 0.025   # half the replay's 0.05% round-trip spread
+
+
+# ── clock ────────────────────────────────────────────────────────────────────
+# The trading and learning loops read time through utcnow(). Live it is the
+# wall clock; a replay, test or demo can pin it with set_clock() so verdicts,
+# trades, cooldowns, time-limit exits and 24h outcome scoring follow the data.
+_CLOCK: datetime | None = None
+
+
+def set_clock(dt: datetime | None) -> None:
+    global _CLOCK
+    _CLOCK = None if dt is None else (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc))
+
+
+def utcnow() -> datetime:
+    return _CLOCK or datetime.now(timezone.utc)
+
+
 def trade_route(base: str, quote: str) -> tuple[str, int]:
     if f"{base}/{quote}" in BINANCE_DIRECT_PAIRS:
         return f"{base}/{quote} (direct)", 1
     return f"{base}/USDT → {quote}/USDT", 2
 
 def fee_breakdown(notional: float, num_legs: int, spread_pct: float | None) -> dict:
+    # A missing spread (None/NaN: backfilled or imported history has no order book)
+    # used to propagate NaN into costs and P&L. Fall back to the replay's assumption.
+    if spread_pct is None or (isinstance(spread_pct, float) and math.isnan(spread_pct)):
+        spread_pct = ASSUMED_ENTRY_SPREAD_PCT
     fee_per_leg   = notional * BINANCE_TAKER_FEE
     total_fee     = fee_per_leg * num_legs
     spread_cost   = notional * (spread_pct / 100) if spread_pct else 0.0

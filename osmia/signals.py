@@ -9,7 +9,7 @@ from .config import (
     TOP_N_LLM, TOP_N_RAW, TREND_SLOPE_THRESHOLD, ZSCORE_BUY_THRESH,
     ZSCORE_BUY_THRESH_HEIGHTENED, Z_SCORE_CLAMP,
 )
-from .core import detect_dominance, mad_zscore, rule_based_score
+from .core import detect_dominance, mad_zscore, rule_based_score, utcnow
 
 
 def get_pair_reputations(con, pairs: list[str]) -> dict[str, float]:
@@ -116,6 +116,14 @@ def pair_signal(log_ratio: pd.Series, current: float, recent_hours: float) -> tu
     return max(-Z_SCORE_CLAMP, min(Z_SCORE_CLAMP, z)), z_recent, len(vals)
 
 
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if np.isnan(f) else f
+
+
 def _log_ratio(wide: pd.DataFrame, base: str, quote: str) -> pd.Series:
     return np.log(wide[base] / wide[quote]).replace([np.inf, -np.inf], np.nan)
 
@@ -202,9 +210,10 @@ def get_raw_anomalies(con: duckdb.DuckDBPyConnection,
                 'ratio':        round(base_px / quote_px, 6),
                 'mean_ratio':   round(float(np.exp(lr.median())), 6),
                 'z_score':      round(z, 3),
-                'vwap_ratio':   latest.loc[base, 'vwap_ratio'],
-                'volume_z':     latest.loc[base, 'volume_z'],
-                'spread_pct':   latest.loc[base, 'spread_pct'],
+                # imported/backfilled history has no order-book fields: None, not NaN
+                'vwap_ratio':   _num(latest.loc[base, 'vwap_ratio']),
+                'volume_z':     _num(latest.loc[base, 'volume_z']),
+                'spread_pct':   _num(latest.loc[base, 'spread_pct']),
                 'sample_count': n,
             })
 
@@ -219,9 +228,9 @@ def get_pair_persistence(con, pairs):
     df = con.execute(f"""
         SELECT top_pair, COUNT(*) as hits FROM llm_verdicts
         WHERE top_pair IN ({ph}) AND action = 'accumulate'
-          AND timestamp >= NOW() - INTERVAL 24 HOURS
+          AND timestamp >= ?
         GROUP BY top_pair
-    """, pairs).df()
+    """, [*pairs, utcnow() - pd.Timedelta(hours=24)]).df()
     return dict(zip(df['top_pair'], df['hits'])) if not df.empty else {}
 
 def get_prev_z_scores(con, pairs):
