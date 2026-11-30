@@ -174,7 +174,7 @@ python -m osmia --status
 
 | Stage | What happened |
 |---|---|
-| **v0.2 – v1.4 (2026, co-built)** | A 423-line prototype grew into a ~5,000-line single script over 13 versions, running 24/7 on a home server with systemd timers: robust z-scores, LLM verdicts, news, token unlocks, Fear & Greed cohorts, order-book checks, an LLM feedback loop. Kept in `history/`. |
+| **v0.2 – v1.4 (original system)** | A 423-line prototype grew into a ~5,000-line single script over 13 versions, running 24/7 on a home server with systemd timers: robust z-scores, LLM verdicts, news, token unlocks, Fear & Greed cohorts, order-book checks, an LLM feedback loop. Kept in `history/`. |
 | **Clean start** | The old repository had a live API key in its history. The code was re-imported into a fresh repository with secrets, data and LAN addresses removed and config moved to environment variables. |
 | **v1.5 — correctness pass** | An audit found the pair trades **bought the wrong side**: the signal said "BASE is cheap", the trade sold BASE, and the scoring counted BASE recovering as a win. Also fixed: P&L that confused market drift with skill; a reputation formula that could never go negative; "watch" verdicts that traded anyway; substring news matching ("sec" in "second"); unbounded LLM insights. Each fix got a test. |
 | **Package restructure** | The 5,300-line file was split mechanically (an AST-driven script mapped every function to a module and generated imports, with a cycle check) into the `osmia/` package. One LLM client for any OpenAI-compatible endpoint or Claude; a configurable exchange; a one-process scheduler; CI. |

@@ -116,4 +116,4 @@ Working: data ingestion, the trading loop, the research loop with promotion, the
 
 ## Credits
 
-Co-built by Tianyi Tong and Eric Soulliage. The original system (v0.2–v1.4, in `history/`) ran on a home server; v1.5+ is the rebuilt package, research layer and public demo.
+Built by Tianyi Tong. The original system (v0.2–v1.4, in `history/`) ran 24/7 on a home server; v1.5+ is the rebuilt package, research layer and public demo.

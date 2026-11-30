@@ -142,4 +142,4 @@ A file-by-file guide for explaining the code, in the order data flows through it
 | What would you do next? | More data (months, not weeks); walk-forward evaluation with several holdouts; merge the fiat cycle into the pair pipeline; measure the LLM layer's added value with recorded live picks. |
 | How much is the LLM actually doing? | In trading it judges and vetoes among statistical candidates; in research it proposes hypotheses. Neither can bypass the gates. Its trading value is measured by replaying its logged picks against rule and random (`live-llm-picks`). |
 | Why paper trading? | It's a research system. Real orders add custody, key security and legal risk without changing what's being learned. |
-| What did you personally build? | (Say what's true for you: the original v0.2–v1.4 system was co-built; the rebuild, correctness fixes, research layer, dashboard, deployment and docs are in this repository's history.) |
+| What did you personally build? | All of it: the original v0.2–v1.4 system, then the rebuild: the audit and correctness fixes, the research layer and its statistics, the dashboard, deployment, tests and docs. |
